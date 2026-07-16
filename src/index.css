@@ -1,0 +1,236 @@
+@import "tailwindcss";
+
+/*
+ * Vinèa semantic design tokens
+ * Reference viewport: 393 × 852 px
+ * The legacy UI still uses inline styles; these foundations are deliberately
+ * additive so screen workers can migrate one surface at a time.
+ */
+/* `static` keeps the entire contract available before screen migration begins. */
+@theme static {
+  --color-canvas: #f7f3ee;
+  --color-surface: #fffcf8;
+  --color-surface-muted: #f3eee8;
+  --color-bordeaux: #671f32;
+  --color-bordeaux-deep: #40121f;
+  --color-wine-red: #8b344d;
+  --color-champagne: #c2a36b;
+  --color-ink: #211c1d;
+  --color-ink-muted: #8c8283;
+  --color-line: #e8e1df;
+  --color-rose: #c9838d;
+  --color-sage: #768271;
+
+  --font-display: "Shippori Mincho", "Noto Serif JP", serif;
+  --font-brand: "Cormorant Garamond", "Shippori Mincho", serif;
+  --font-ui: "Zen Kaku Gothic New", "Noto Sans JP", sans-serif;
+
+  --radius-card: 1rem;
+  --radius-control: 0.875rem;
+  --radius-pill: 9999px;
+
+  --shadow-card: 0 1px 1px rgb(33 28 29 / 0.025), 0 10px 30px rgb(64 18 31 / 0.045);
+  --shadow-sheet: 0 -14px 40px rgb(33 28 29 / 0.12);
+  --shadow-cta: 0 8px 24px rgb(103 31 50 / 0.18);
+
+  --ease-vinea-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-vinea-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --animate-vinea-enter: vinea-enter 260ms var(--ease-vinea-out) both;
+  --animate-vinea-card: vinea-card 300ms var(--ease-vinea-out) both;
+  --animate-vinea-sheet: vinea-sheet 380ms var(--ease-vinea-out) both;
+  --animate-vinea-fade: vinea-fade 200ms var(--ease-vinea-standard) both;
+  --animate-vinea-scan: vinea-scan 1.9s ease-in-out infinite alternate;
+
+  @keyframes vinea-enter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes vinea-card {
+    from { opacity: 0; transform: translateY(6px) scale(0.995); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes vinea-sheet {
+    from { opacity: 0; transform: translateY(28px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes vinea-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes vinea-scan {
+    from { transform: translateY(-76px); opacity: 0.45; }
+    50% { opacity: 1; }
+    to { transform: translateY(76px); opacity: 0.55; }
+  }
+}
+
+:root {
+  color: var(--color-ink);
+  background: var(--color-canvas);
+  font-family: var(--font-ui);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: light;
+
+  /* Accessible aliases for code and inline-style migration. */
+  --vinea-canvas: var(--color-canvas);
+  --vinea-surface: var(--color-surface);
+  --vinea-surface-muted: var(--color-surface-muted);
+  --vinea-primary: var(--color-bordeaux);
+  --vinea-primary-deep: var(--color-bordeaux-deep);
+  --vinea-accent: var(--color-champagne);
+  --vinea-text: var(--color-ink);
+  --vinea-text-muted: var(--color-ink-muted);
+  --vinea-border: var(--color-line);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  overflow-x: clip;
+  background: var(--color-canvas);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-ui);
+  overflow-x: clip;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+::selection {
+  color: var(--color-surface);
+  background: var(--color-bordeaux);
+}
+
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-bordeaux);
+  outline-offset: 3px;
+}
+
+:where(a, button, input, textarea, select, summary, [tabindex]):focus:not(:focus-visible) {
+  outline: none;
+}
+
+:where(input:not([type="file"]), textarea, select) {
+  min-height: 44px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shadow-card:hover {
+    box-shadow: 0 2px 2px rgb(33 28 29 / 0.025), 0 14px 34px rgb(64 18 31 / 0.07);
+    transform: translateY(-1px);
+  }
+}
+
+@utility safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility safe-pr {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility safe-pl {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility app-height {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+@utility tap-target {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@utility text-balance {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  [class*="animate-vinea"],
+  [class*="animate-spin"] {
+    animation: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline-color: Highlight;
+  }
+
+  [aria-current="page"],
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-checked="true"] {
+    forced-color-adjust: none;
+    outline: 1px solid Highlight;
+  }
+}

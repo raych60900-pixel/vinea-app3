@@ -1,0 +1,22 @@
+{
+  "name": "vinea-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vinèa — 感性が交差する、ワインでつながる出会いの場",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.14",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.1.14",
+    "vite": "^6.0.0"
+  }
+}
