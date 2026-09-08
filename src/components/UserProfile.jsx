@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { db } from "../firebase";
 import { doc, getDoc, collection, query, where, onSnapshot } from "firebase/firestore";
-import { Icon, StatePanel } from "./ui/index.js";
+import { Button, Icon, Sheet, StatePanel } from "./ui/index.js";
+import { WINE_HISTORY_OPTIONS } from "../data/constants.js";
+import { blockUser, reportContent } from "../services/social.js";
+
+const REPORT_REASONS = ["スパム・迷惑行為", "誹謗中傷・嫌がらせ", "不適切な内容", "その他"];
 
 function Avatar({ image, name, size = 82 }) {
   return (
@@ -14,11 +18,27 @@ function Avatar({ image, name, size = 82 }) {
   );
 }
 
+function PreferenceRow({ label, items }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div>
+      <p className="mb-1.5 font-ui text-[10px] tracking-[.05em] text-ink-muted">{label}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((item) => (
+          <span key={item} className="rounded-pill border border-line bg-surface-muted px-2.5 py-1 font-ui text-[11px] text-ink">{item}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function UserProfile({ userId, currentUser, onBack, onOpenPost, onToast }) {
   const [profile, setProfile] = useState(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [posts, setPosts] = useState([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
 
   const isSelf = currentUser?.id === userId;
 
@@ -63,6 +83,34 @@ export default function UserProfile({ userId, currentUser, onBack, onOpenPost, o
   const comment = profile?.comment || "";
   const profileImage = profile?.profileImage || "";
   const location = profile?.location || "";
+  const wineHistoryLabel = WINE_HISTORY_OPTIONS.find((option) => option.value === profile?.wineHistory)?.label;
+
+  const handleBlock = async () => {
+    if (!currentUser) return;
+    setMenuOpen(false);
+    try {
+      await blockUser(currentUser.id, userId);
+      onToast?.(`${displayName}さんをブロックしました`);
+      onBack();
+    } catch (error) {
+      console.error("ブロックに失敗しました:", error);
+      onToast?.("ブロックできませんでした");
+    }
+  };
+
+  const submitReport = async (reason) => {
+    if (!currentUser) return;
+    try {
+      await reportContent({ reporterId: currentUser.id, targetType: "user", targetId: userId, reason });
+      onToast?.("報告を受け付けました");
+    } catch (error) {
+      console.error("報告に失敗しました:", error);
+      onToast?.("報告できませんでした");
+    } finally {
+      setReportOpen(false);
+      setMenuOpen(false);
+    }
+  };
 
   return (
     <div className="-mx-4 -mt-5 min-h-full bg-canvas">
@@ -71,6 +119,11 @@ export default function UserProfile({ userId, currentUser, onBack, onOpenPost, o
           <Icon name="chevronRight" size={20} className="rotate-180" />
         </button>
         <h1 className="min-w-0 flex-1 truncate font-display text-[18px] font-semibold text-bordeaux">プロフィール</h1>
+        {!isSelf && (
+          <button type="button" onClick={() => setMenuOpen(true)} aria-label="その他の操作" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-muted">
+            <Icon name="more" size={18} />
+          </button>
+        )}
       </header>
 
       <div className="space-y-5 px-4 pb-8 pt-5">
@@ -88,6 +141,21 @@ export default function UserProfile({ userId, currentUser, onBack, onOpenPost, o
               )}
               {comment && <p className="mt-1.5 font-ui text-[12px] leading-[1.6] text-ink">{comment}</p>}
             </div>
+          </div>
+        )}
+
+        {!loadingProfile && (profile?.favoriteVarietals?.length || profile?.favoriteRegions?.length || profile?.favoriteTypes?.length || profile?.enjoymentStyles?.length || wineHistoryLabel) && (
+          <div className="space-y-3 rounded-card border border-line bg-surface-muted/60 p-3.5">
+            <PreferenceRow label="好きな品種" items={profile?.favoriteVarietals} />
+            <PreferenceRow label="好きな産地" items={profile?.favoriteRegions} />
+            <PreferenceRow label="好きなワインタイプ" items={profile?.favoriteTypes} />
+            <PreferenceRow label="飲み方・楽しみ方" items={profile?.enjoymentStyles} />
+            {wineHistoryLabel && (
+              <div>
+                <p className="mb-1.5 font-ui text-[10px] tracking-[.05em] text-ink-muted">ワイン歴</p>
+                <span className="rounded-pill border border-line bg-surface-muted px-2.5 py-1 font-ui text-[11px] text-ink">{wineHistoryLabel}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -117,6 +185,24 @@ export default function UserProfile({ userId, currentUser, onBack, onOpenPost, o
           )}
         </div>
       </div>
+
+      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} labelledBy="profile-menu-title">
+        <h2 id="profile-menu-title" className="font-display text-lg font-semibold text-bordeaux">その他の操作</h2>
+        <div className="mt-4 space-y-2">
+          <Button variant="secondary" className="w-full" onClick={() => setReportOpen(true)}>このユーザーを報告する</Button>
+          <Button variant="danger" className="w-full" onClick={handleBlock}>{displayName}さんをブロックする</Button>
+        </div>
+      </Sheet>
+
+      <Sheet open={reportOpen} onClose={() => setReportOpen(false)} labelledBy="report-user-title">
+        <h2 id="report-user-title" className="font-display text-lg font-semibold text-bordeaux">ユーザーを報告する</h2>
+        <p className="mt-1 text-[10px] text-ink-muted">理由を選んでください</p>
+        <div className="mt-4 space-y-2">
+          {REPORT_REASONS.map((reason) => (
+            <Button key={reason} variant="secondary" className="w-full justify-start" onClick={() => submitReport(reason)}>{reason}</Button>
+          ))}
+        </div>
+      </Sheet>
     </div>
   );
 }

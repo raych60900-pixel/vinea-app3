@@ -3,6 +3,30 @@ export const AROMA_TAGS = [
   "ハーブ", "ミネラル", "樽香", "熟した苺", "柑橘", "紅茶",
 ];
 
+export const FAVORITE_VARIETALS = [
+  "ピノ・ノワール", "シャルドネ", "カベルネ・ソーヴィニヨン", "シラー", "ネッビオーロ",
+  "サンジョヴェーゼ", "リースリング", "ガメイ", "テンプラニーリョ", "甲州",
+];
+
+export const FAVORITE_REGIONS = [
+  "ブルゴーニュ", "ボルドー", "シャンパーニュ", "ピエモンテ", "トスカーナ",
+  "ナパ・ヴァレー", "ラインガウ", "リオハ", "山梨", "北海道",
+];
+
+export const WINE_TYPE_OPTIONS = ["赤", "白", "ロゼ", "オレンジ", "泡"];
+
+export const ENJOYMENT_STYLES = [
+  "静かなワインバーで", "友人と語らいながら", "料理とのペアリングを楽しむ",
+  "一人でじっくり", "自然派・生産者の物語込みで", "コスパ重視で気軽に",
+];
+
+export const WINE_HISTORY_OPTIONS = [
+  { value: "under1", label: "1年未満" },
+  { value: "1to3", label: "1〜3年" },
+  { value: "3to10", label: "3〜10年" },
+  { value: "over10", label: "10年以上" },
+];
+
 export const INITIAL_RECORDS = [
   {
     id: 1,

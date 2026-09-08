@@ -4,11 +4,7 @@ import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswor
 import { auth, db } from "../firebase";
 import { doc, setDoc } from "firebase/firestore";
 const ACCOUNTS_KEY = "vinea.accounts";
-const DEFAULT_NOTIFICATIONS = { cheers: true, messages: true, announcements: true };
-const DEFAULT_RECEIVED_CHEERS = [
-  { id: "cheer-b-1", senderId: "b", senderName: "澄川", message: "シャブリの記録、共感しかなかったです。今度感想交換しませんか？", createdAt: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(), read: false },
-  { id: "cheer-d-1", senderId: "d", senderName: "冬吾", message: "同じバローロを追いかけている気がします。おすすめの生産者があれば知りたいです。", createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(), read: false },
-];
+const DEFAULT_NOTIFICATIONS = { messages: true, announcements: true };
 const DEFAULT_PROFILE = {
   location: "神戸",
   comment: "関係性の名前は、飲みながらゆっくり決めたい",
@@ -20,10 +16,10 @@ const DEFAULT_PROFILE = {
   createdOpenChats: [],
   hiddenOpenChatIds: [],
   blockedUserIds: [],
+  blockedByUserIds: [],
   blockedByCount: 0,
   followingUserIds: [],
   followerUserIds: ["a", "c"],
-  receivedCheers: DEFAULT_RECEIVED_CHEERS,
 };
 
 const inputStyle = {
@@ -62,10 +58,10 @@ const hydrateAccount = (account) => ({
   createdOpenChats: account.createdOpenChats ?? DEFAULT_PROFILE.createdOpenChats,
   hiddenOpenChatIds: account.hiddenOpenChatIds ?? DEFAULT_PROFILE.hiddenOpenChatIds,
   blockedUserIds: account.blockedUserIds ?? DEFAULT_PROFILE.blockedUserIds,
+  blockedByUserIds: account.blockedByUserIds ?? DEFAULT_PROFILE.blockedByUserIds,
   blockedByCount: account.blockedByCount ?? DEFAULT_PROFILE.blockedByCount,
   followingUserIds: account.followingUserIds ?? DEFAULT_PROFILE.followingUserIds,
   followerUserIds: account.followerUserIds ?? DEFAULT_PROFILE.followerUserIds,
-  receivedCheers: account.receivedCheers ?? DEFAULT_PROFILE.receivedCheers,
 });
 
 // Firebase Authのセッションが本物の情報源。ログイン中のuidに対応するローカル

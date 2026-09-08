@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { db } from "../firebase";
+import { collection, onSnapshot } from "firebase/firestore";
 import { Button, Card, Chip, Icon, SearchField, SectionHeader, Sheet } from "./ui/index.js";
-import { SAMPLE_USERS } from "../data/constants.js";
-import { resonance } from "../utils/resonance.js";
+import { matchScore, isBlockedRelationship } from "../utils/matching.js";
 import {
   discoveryFilters,
   moodCards,
@@ -38,21 +39,36 @@ function BottleSilhouette({ tone = "red" }) {
 }
 
 function Discover({
-  myTags = [],
+  currentUser = null,
   onToast = () => {},
-  messagingDisabled = false,
   followingUserIds = [],
   onToggleFollow = () => {},
+  onOpenProfile = () => {},
 }) {
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const [sheet, setSheet] = useState(null);
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const [users, setUsers] = useState([]);
 
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      collection(db, "users"),
+      (snapshot) => setUsers(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      (error) => console.error("ユーザー一覧の読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, []);
+
+  const peopleSearchTerm = normalize(peopleQuery);
   const rankedPeople = useMemo(
-    () => SAMPLE_USERS
-      .map((person) => ({ ...person, score: resonance(myTags, person.aroma) }))
+    () => users
+      .filter((person) => person.id !== currentUser?.id && !isBlockedRelationship(currentUser, person.id))
+      .filter((person) => !peopleSearchTerm
+        || [person.displayName, person.username].some((value) => normalize(value).includes(peopleSearchTerm)))
+      .map((person) => ({ ...person, score: matchScore(currentUser, person) }))
       .sort((a, b) => b.score - a.score),
-    [myTags],
+    [users, currentUser, peopleSearchTerm],
   );
 
   const matchesFilter = (wine) => activeFilter === "all"
@@ -72,7 +88,6 @@ function Discover({
 
   const notify = (message) => onToast(message);
   const openPeople = () => setSheet({ type: "people" });
-  const openCheers = (person) => setSheet({ type: "cheers", person });
 
   return (
     <div className="vinea-discover-page -mt-1 pb-3">
@@ -211,38 +226,45 @@ function Discover({
 
       <Sheet open={sheet?.type === "people"} onClose={() => setSheet(null)} labelledBy="people-sheet-title" className="pb-7">
         <div className="mb-4 flex items-center justify-between">
-          <div><h2 id="people-sheet-title" className="font-display text-xl font-semibold text-bordeaux">感性でつながる</h2><p className="mt-1 text-[10px] text-ink-muted">ユーザー名ではなく、香りと記録から並んでいます</p></div>
+          <div><h2 id="people-sheet-title" className="font-display text-xl font-semibold text-bordeaux">感性でつながる</h2><p className="mt-1 text-[10px] text-ink-muted">好きな品種・産地・香りの重なりから並んでいます</p></div>
           <button type="button" aria-label="閉じる" onClick={() => setSheet(null)} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted"><Icon name="close" size={18} /></button>
         </div>
+
+        <SearchField
+          aria-label="名前やユーザーネームで検索"
+          placeholder="名前やユーザーネームで検索"
+          value={peopleQuery}
+          onChange={(event) => setPeopleQuery(event.target.value)}
+          className="mb-3.5"
+        />
+
         <div className="space-y-2.5">
+          {rankedPeople.length === 0 && (
+            <p className="px-1 py-6 text-center text-[11px] text-ink-muted">該当するユーザーが見つかりませんでした</p>
+          )}
           {rankedPeople.map((person) => {
             const following = followingUserIds.includes(person.id);
+            const name = person.displayName || person.username || "名前未設定";
+            const preferenceTags = [...(person.favoriteVarietals || []), ...(person.favoriteRegions || [])].slice(0, 4);
             return (
               <Card as="article" key={person.id} className="p-3.5">
                 <div className="flex items-start gap-3">
-                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 font-display text-sm text-bordeaux">{person.name.slice(0, 1)}</span>
-                  <div className="min-w-0 flex-1"><h3 className="font-display text-[14px] font-semibold text-ink">{person.name}<span className="ml-2 font-ui text-[9px] font-normal text-ink-muted">{person.region} ・ 記録 {person.records}</span></h3><p className="mt-1 line-clamp-2 text-[10px] leading-[1.65] text-ink-muted">「{person.lastNote}」</p><div className="mt-2 flex flex-wrap gap-1">{person.aroma.map((tag) => <span key={tag} className={`rounded-pill px-2 py-0.5 text-[8px] ${myTags.includes(tag) ? "bg-bordeaux/8 text-bordeaux" : "bg-surface-muted text-ink-muted"}`}>{tag}</span>)}</div></div>
-                  <span className="shrink-0 text-right"><strong className="block font-display text-[18px] text-bordeaux">{person.score}</strong><small className="text-[8px] text-ink-muted">% 共鳴</small></span>
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 font-display text-sm text-bordeaux">{name.slice(0, 1)}</span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display text-[14px] font-semibold text-ink">{name}{person.location && <span className="ml-2 font-ui text-[9px] font-normal text-ink-muted">{person.location}</span>}</h3>
+                    {person.comment && <p className="mt-1 line-clamp-2 text-[10px] leading-[1.65] text-ink-muted">「{person.comment}」</p>}
+                    {preferenceTags.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{preferenceTags.map((tag) => <span key={tag} className="rounded-pill bg-bordeaux/8 px-2 py-0.5 text-[8px] text-bordeaux">{tag}</span>)}</div>}
+                  </div>
+                  <span className="shrink-0 text-right"><strong className="block font-display text-[18px] text-bordeaux">{person.score}</strong><small className="text-[8px] text-ink-muted">% 相性</small></span>
                 </div>
                 <div className="mt-3 flex gap-2">
                   <Button variant={following ? "muted" : "secondary"} size="sm" className="flex-1 text-[10px]" onClick={() => onToggleFollow(person)}>{following ? "フォロー中" : "フォロー"}</Button>
-                  <Button size="sm" className="flex-1 text-[10px]" onClick={() => openCheers(person)}>乾杯を送る</Button>
+                  <Button size="sm" className="flex-1 text-[10px]" onClick={() => { setSheet(null); onOpenProfile(person.id); }}>プロフィールを見る</Button>
                 </div>
               </Card>
             );
           })}
         </div>
-      </Sheet>
-
-      <Sheet open={sheet?.type === "cheers"} onClose={() => setSheet(null)} labelledBy="cheers-sheet-title">
-        {sheet?.person && <>
-          <h2 id="cheers-sheet-title" className="font-display text-xl font-semibold text-bordeaux">{sheet.person.name}さんへ乾杯</h2>
-          <p className="mt-2 text-xs leading-6 text-ink-muted">乾杯は無料で届きます。最初のメッセージを添える場合は1通 ¥480です。</p>
-          <div className="mt-5 space-y-2.5">
-            <Button className="w-full" onClick={() => { notify(`${sheet.person.name}さんに乾杯を送りました`); setSheet(null); }}>乾杯だけ送る（無料）</Button>
-            <Button variant="secondary" disabled={messagingDisabled} className="w-full" onClick={() => { notify("メッセージ付き乾杯を送りました（¥480）"); setSheet(null); }}>{messagingDisabled ? "安全上の制限によりメッセージ停止中" : "ひとこと添える — ¥480"}</Button>
-          </div>
-        </>}
       </Sheet>
     </div>
   );

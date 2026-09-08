@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { auth, db } from "../firebase";
 import { signOut } from "firebase/auth";
-import { doc, getDoc, updateDoc, collection, query, where, onSnapshot, arrayUnion, arrayRemove } from "firebase/firestore";
-import { COMMUNITIES, OPEN_CHATS, SAMPLE_USERS } from "../data/constants";
+import { doc, getDoc, collection, query, where, onSnapshot } from "firebase/firestore";
+import { COMMUNITIES, OPEN_CHATS, SAMPLE_USERS, FAVORITE_VARIETALS, FAVORITE_REGIONS, WINE_TYPE_OPTIONS, ENJOYMENT_STYLES, WINE_HISTORY_OPTIONS } from "../data/constants";
 import TasteProfile from "./TasteProfile.jsx";
 import Cellar from "./Cellar.jsx";
 import PostDetail from "./PostDetail.jsx";
+import { EditableChips } from "./post/EditableChips.jsx";
 import { Button, Card, Chip, Icon } from "./ui/index.js";
 
 const PROFILE_TABS = [
@@ -124,18 +125,6 @@ function Profile({
     return unsubscribe;
   }, [user?.id]);
 
-  const toggleLike = async (post) => {
-    if (!user?.id) return;
-    const liked = (post.likedBy || []).includes(user.id);
-    try {
-      await updateDoc(doc(db, "posts", post.id), {
-        likedBy: liked ? arrayRemove(user.id) : arrayUnion(user.id),
-      });
-    } catch (error) {
-      console.error("いいねの更新に失敗しました:", error);
-    }
-  };
-
   useEffect(() => {
     const loadProfile = async () => {
       const user = auth.currentUser;
@@ -173,6 +162,11 @@ function Profile({
     memorableWine: user?.memorableWine || "",
     birthMonth: user?.birthMonth || "",
     profileImage: user?.profileImage || "",
+    favoriteVarietals: user?.favoriteVarietals || [],
+    favoriteRegions: user?.favoriteRegions || [],
+    favoriteTypes: user?.favoriteTypes || [],
+    enjoymentStyles: user?.enjoymentStyles || [],
+    wineHistory: user?.wineHistory || "",
   });
 
   useEffect(() => {
@@ -253,7 +247,12 @@ function Profile({
   };
 
   const resetProfileForm = () => {
-    setProfileForm({ displayName, location: user?.location || "", comment: user?.comment || "", memorableWine: user?.memorableWine || "", birthMonth: user?.birthMonth || "", profileImage: user?.profileImage || "" });
+    setProfileForm({
+      displayName, location: user?.location || "", comment: user?.comment || "", memorableWine: user?.memorableWine || "",
+      birthMonth: user?.birthMonth || "", profileImage: user?.profileImage || "",
+      favoriteVarietals: user?.favoriteVarietals || [], favoriteRegions: user?.favoriteRegions || [],
+      favoriteTypes: user?.favoriteTypes || [], enjoymentStyles: user?.enjoymentStyles || [], wineHistory: user?.wineHistory || "",
+    });
     navigate(null);
   };
   const handleLogout = async () => {
@@ -326,14 +325,22 @@ function Profile({
           <Field label="思い出のワイン"><input value={profileForm.memorableWine} onChange={updateProfileField("memorableWine")} maxLength={60} placeholder="例：初めて飲んだバローロ" className={inputClass} /></Field>
           <Field label="誕生月"><select value={profileForm.birthMonth} onChange={updateProfileField("birthMonth")} className={inputClass}><option value="">設定しない</option>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={String(index + 1)}>{index + 1}月</option>)}</select></Field>
         </Card>
+        <Card className="space-y-5 p-4">
+          <PageIntro title="嗜好プロフィール" caption="人気や数ではなく、あなたらしさが伝わる情報です。" />
+          <Field label="好きな品種"><EditableChips label="好きな品種" values={profileForm.favoriteVarietals} onChange={(values) => setProfileForm((current) => ({ ...current, favoriteVarietals: values }))} suggestions={FAVORITE_VARIETALS} limit={6} /></Field>
+          <Field label="好きな産地"><EditableChips label="好きな産地" values={profileForm.favoriteRegions} onChange={(values) => setProfileForm((current) => ({ ...current, favoriteRegions: values }))} suggestions={FAVORITE_REGIONS} limit={6} /></Field>
+          <Field label="好きなワインタイプ"><EditableChips label="好きなワインタイプ" values={profileForm.favoriteTypes} onChange={(values) => setProfileForm((current) => ({ ...current, favoriteTypes: values }))} suggestions={WINE_TYPE_OPTIONS} limit={5} /></Field>
+          <Field label="飲み方・楽しみ方"><EditableChips label="飲み方・楽しみ方" values={profileForm.enjoymentStyles} onChange={(values) => setProfileForm((current) => ({ ...current, enjoymentStyles: values }))} suggestions={ENJOYMENT_STYLES} limit={5} /></Field>
+          <Field label="ワイン歴"><select value={profileForm.wineHistory} onChange={updateProfileField("wineHistory")} className={inputClass}><option value="">設定しない</option>{WINE_HISTORY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
+        </Card>
         <ErrorMessage>{error}</ErrorMessage><Button type="submit" className="w-full">変更を保存</Button>
       </form>
     ));
   }
 
   if (settingsPage === "notifications") {
-    const notifications = { cheers: user?.notifications?.cheers ?? true, messages: user?.notifications?.messages ?? true, announcements: user?.notifications?.announcements ?? true };
-    const rows = [{ key: "cheers", label: "乾杯通知", caption: "誰かから乾杯が届いたとき" }, { key: "messages", label: "メッセージ通知", caption: "新しいメッセージが届いたとき" }, { key: "announcements", label: "お知らせ通知", caption: "運営からのお知らせが届いたとき" }];
+    const notifications = { messages: user?.notifications?.messages ?? true, announcements: user?.notifications?.announcements ?? true };
+    const rows = [{ key: "messages", label: "メッセージ通知", caption: "メッセージリクエストや新着メッセージが届いたとき" }, { key: "announcements", label: "お知らせ通知", caption: "運営からのお知らせが届いたとき" }];
     return shell("通知設定", () => navigate("menu"), <><PageIntro title="受け取る通知" caption="必要な通知だけを選べます。" /><Card className="overflow-hidden">{rows.map((item) => <div key={item.key} className="flex min-h-[70px] items-center gap-3 border-t border-line px-4 py-3 first:border-t-0"><div className="min-w-0 flex-1"><p className="text-[12px] font-medium text-ink">{item.label}</p><p className="mt-1 text-[9px] leading-4 text-ink-muted">{item.caption}</p></div><Switch checked={notifications[item.key]} label={item.label} onChange={() => onUpdateNotifications({ ...notifications, [item.key]: !notifications[item.key] })} /></div>)}</Card></>);
   }
 
@@ -397,23 +404,19 @@ function Profile({
   const cellarOwnedCount = cellarItems.filter((item) => item.status === "owned" || item.status === "ready").length;
 
   if (openPostId) {
-    const post = ownPosts.find((item) => item.id === openPostId);
-    if (post) {
-      return (
-        <div className="vinea-profile-page -mt-1 pb-3">
-          <style>{`header:has(+ main .vinea-profile-page) { display: none; }`}</style>
-          <PostDetail
-            post={post}
-            currentUser={user}
-            onBack={() => setOpenPostId(null)}
-            onToggleLike={() => toggleLike(post)}
-            onOpenProfile={() => setOpenPostId(null)}
-            onEdit={onEditPost}
-            onDelete={onDeletePost}
-          />
-        </div>
-      );
-    }
+    return (
+      <div className="vinea-profile-page -mt-1 pb-3">
+        <style>{`header:has(+ main .vinea-profile-page) { display: none; }`}</style>
+        <PostDetail
+          postId={openPostId}
+          currentUser={user}
+          onBack={() => setOpenPostId(null)}
+          onOpenProfile={() => setOpenPostId(null)}
+          onEdit={onEditPost}
+          onDelete={onDeletePost}
+        />
+      </div>
+    );
   }
 
   return (

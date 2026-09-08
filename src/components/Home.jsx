@@ -1,10 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { db } from "../firebase";
-import { collection, query, orderBy, onSnapshot, doc, updateDoc, arrayUnion, arrayRemove } from "firebase/firestore";
+import { collection, query, where, orderBy, onSnapshot, doc, updateDoc, arrayUnion, arrayRemove } from "firebase/firestore";
 import { Icon, StatePanel } from "./ui/index.js";
-import PostDetail from "./PostDetail";
-import UserProfile from "./UserProfile";
-import MessageList from "./MessageList";
 
 const VINE_LEAVES = [
   { x: 78, y: 26, rotate: -20 },
@@ -19,7 +16,7 @@ function VineNotification({ count, onOpen }) {
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`メッセージ付き乾杯が${count}件届いています。タップして確認する`}
+      aria-label={`メッセージリクエストが${count}件届いています。タップして確認する`}
       className="vine-notification group relative block w-full overflow-hidden rounded-card border border-line bg-gradient-to-r from-surface to-surface-muted/70 px-4 py-3.5 text-left shadow-card transition active:scale-[.99]"
     >
       <style>{`
@@ -36,7 +33,7 @@ function VineNotification({ count, onOpen }) {
           ))}
         </svg>
         <span className="min-w-0 flex-1">
-          <strong className="block font-display text-[13px] font-semibold text-bordeaux">メッセージ付き乾杯が届いています</strong>
+          <strong className="block font-display text-[13px] font-semibold text-bordeaux">メッセージリクエストが届いています</strong>
           <span className="mt-0.5 block text-[10px] text-ink-muted">{count}件の新着 ・ 葉をタップして確認</span>
         </span>
         <Icon name="chevronRight" size={18} className="shrink-0 text-champagne transition group-hover:translate-x-0.5" />
@@ -62,7 +59,7 @@ function formatDate(post) {
   return date.toLocaleDateString("ja-JP", { month: "long", day: "numeric" });
 }
 
-function PostCard({ post, isLiked, likeCount, onOpenPost, onOpenProfile, onToggleLike }) {
+function PostCard({ post, isLiked, isOwner, likeCount, onOpenPost, onOpenProfile, onToggleLike }) {
   const photo = post.photoUrl || post.image || post.photo;
   return (
     <article className="overflow-hidden rounded-card border border-line bg-surface shadow-card">
@@ -95,27 +92,17 @@ function PostCard({ post, isLiked, likeCount, onOpenPost, onOpenProfile, onToggl
           className="tap-target inline-flex min-h-11 items-center gap-1.5 rounded-pill px-2.5 text-[12px] transition active:scale-95"
         >
           <Icon name="heart" size={19} filled={isLiked} className={isLiked ? "text-bordeaux" : "text-ink-muted"} />
-          <span className={isLiked ? "font-medium text-bordeaux" : "text-ink-muted"}>{likeCount > 0 ? likeCount : "いいね"}</span>
+          <span className={isLiked ? "font-medium text-bordeaux" : "text-ink-muted"}>{isOwner && likeCount > 0 ? likeCount : "いいね"}</span>
         </button>
       </div>
     </article>
   );
 }
 
-export default function Home({ currentUser, onToast, onEditPost = () => {}, onDeletePost = async () => {}, onMarkMessagesRead = () => {} }) {
+export default function Home({ currentUser, onToast, onOpenPost, onOpenProfile, onOpenInbox }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [openPostId, setOpenPostId] = useState(null);
-  const [openUserId, setOpenUserId] = useState(null);
-  const [showMessages, setShowMessages] = useState(false);
-
-  const receivedCheers = currentUser?.receivedCheers || [];
-  const unreadMessageCount = receivedCheers.filter((message) => !message.read).length;
-
-  const openMessages = () => {
-    setShowMessages(true);
-    if (unreadMessageCount > 0) onMarkMessagesRead();
-  };
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
 
   useEffect(() => {
     const q = query(collection(db, "posts"), orderBy("createdAt", "desc"));
@@ -134,8 +121,18 @@ export default function Home({ currentUser, onToast, onEditPost = () => {}, onDe
   }, []);
 
   useEffect(() => {
-    if (openPostId && !posts.some((post) => post.id === openPostId)) setOpenPostId(null);
-  }, [openPostId, posts]);
+    if (!currentUser?.id) {
+      setPendingRequestCount(0);
+      return;
+    }
+    const q = query(collection(db, "messageRequests"), where("receiverId", "==", currentUser.id), where("status", "==", "pending"));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => setPendingRequestCount(snapshot.size),
+      (error) => console.error("メッセージリクエストの読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, [currentUser?.id]);
 
   const toggleLike = async (post) => {
     if (!currentUser) return;
@@ -150,50 +147,17 @@ export default function Home({ currentUser, onToast, onEditPost = () => {}, onDe
     }
   };
 
-  if (showMessages) {
-    return <MessageList messages={receivedCheers} onBack={() => setShowMessages(false)} />;
-  }
-
-  if (openUserId) {
-    return (
-      <UserProfile
-        userId={openUserId}
-        currentUser={currentUser}
-        onBack={() => setOpenUserId(null)}
-        onOpenPost={(postId) => { setOpenUserId(null); setOpenPostId(postId); }}
-        onToast={onToast}
-      />
-    );
-  }
-
-  if (openPostId) {
-    const post = posts.find((item) => item.id === openPostId);
-    if (post) {
-      return (
-        <PostDetail
-          post={post}
-          currentUser={currentUser}
-          onBack={() => setOpenPostId(null)}
-          onToggleLike={() => toggleLike(post)}
-          onOpenProfile={(userId) => { setOpenPostId(null); setOpenUserId(userId); }}
-          onEdit={onEditPost}
-          onDelete={onDeletePost}
-        />
-      );
-    }
-  }
-
   return (
     <div className="-mx-1 space-y-4 text-ink">
       <header className="flex min-h-10 items-center justify-between border-b border-line pb-3">
         <h2 className="font-display text-[24px] font-semibold tracking-[.04em] text-bordeaux">ホーム</h2>
-        <button type="button" onClick={openMessages} aria-label={unreadMessageCount > 0 ? `メッセージ一覧を見る（未読${unreadMessageCount}件）` : "メッセージ一覧を見る"} className="relative -mr-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-muted active:scale-95">
+        <button type="button" onClick={onOpenInbox} aria-label={pendingRequestCount > 0 ? `メッセージ一覧を見る（未対応${pendingRequestCount}件）` : "メッセージ一覧を見る"} className="relative -mr-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-muted active:scale-95">
           <Icon name="mail" size={21} strokeWidth={1.5} />
-          {unreadMessageCount > 0 && <span className="absolute right-[9px] top-[9px] h-1.5 w-1.5 rounded-full bg-bordeaux ring-2 ring-canvas" aria-hidden="true" />}
+          {pendingRequestCount > 0 && <span className="absolute right-[9px] top-[9px] h-1.5 w-1.5 rounded-full bg-bordeaux ring-2 ring-canvas" aria-hidden="true" />}
         </button>
       </header>
 
-      {unreadMessageCount > 0 && <VineNotification count={unreadMessageCount} onOpen={openMessages} />}
+      {pendingRequestCount > 0 && <VineNotification count={pendingRequestCount} onOpen={onOpenInbox} />}
 
       {loading && <StatePanel state="loading" title="読み込み中…" />}
 
@@ -208,9 +172,10 @@ export default function Home({ currentUser, onToast, onEditPost = () => {}, onDe
               key={post.id}
               post={post}
               isLiked={Boolean(currentUser && (post.likedBy || []).includes(currentUser.id))}
+              isOwner={Boolean(currentUser && currentUser.id === post.userId)}
               likeCount={(post.likedBy || []).length}
-              onOpenPost={setOpenPostId}
-              onOpenProfile={setOpenUserId}
+              onOpenPost={onOpenPost}
+              onOpenProfile={onOpenProfile}
               onToggleLike={toggleLike}
             />
           ))}

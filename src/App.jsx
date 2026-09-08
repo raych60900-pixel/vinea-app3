@@ -23,6 +23,10 @@ import Post from "./components/Post";
 import Community from "./components/Community";
 import Profile from "./components/Profile";
 import LabelScan from "./components/LabelScan";
+import PostDetail from "./components/PostDetail";
+import UserProfile from "./components/UserProfile";
+import Inbox from "./components/MessageList";
+import Chat from "./components/Chat";
 import Auth, { ensureStoredAccount, updateStoredCredentials, updateStoredNotifications, updateStoredProfile, updateStoredProfileDetails } from "./components/Auth";
 import { AppFrame, BottomNavigation, PageScrollArea, SafeAreaHeader } from "./components/layout";
 import { Toast } from "./components/ui/index.js";
@@ -95,6 +99,8 @@ export default function VineaApp() {
   const [drinkDraft, setDrinkDraft] = useState(null);
   const [editingPost, setEditingPost] = useState(null);
   const [firestorePosts, setFirestorePosts] = useState([]);
+  const [overlay, setOverlay] = useState(null);
+  const [overlayHistory, setOverlayHistory] = useState([]);
   const vineaData = useVineaData(user?.id);
   const isSafetyRestricted = (user?.blockedByCount || 0) >= 5;
   const hasScreenHeader = tab === "home" || tab === "discover" || tab === "post";
@@ -204,9 +210,32 @@ export default function VineaApp() {
     photo: vineaData.scanDraft.photoUrl || vineaData.scanDraft.wine?.image || "",
     flavors: vineaData.scanDraft.tastes || vineaData.scanDraft.wine?.styles || [],
   } : null, [vineaData.scanDraft]);
-  const myTags = useMemo(() => [...new Set(records.flatMap((r) => r.aroma))], [records]);
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2600); };
+
+  const pushOverlay = (entry) => {
+    setOverlayHistory((history) => (overlay ? [...history, overlay] : history));
+    setOverlay(entry);
+  };
+  const popOverlay = () => {
+    setOverlayHistory((history) => {
+      if (history.length === 0) {
+        setOverlay(null);
+        return history;
+      }
+      const next = [...history];
+      const previous = next.pop();
+      setOverlay(previous);
+      return next;
+    });
+  };
+  const closeOverlay = () => { setOverlay(null); setOverlayHistory([]); };
+  const changeTab = (nextTab) => { closeOverlay(); setTab(nextTab); };
+
+  const onOpenPost = (postId) => pushOverlay({ type: "post", postId });
+  const onOpenProfile = (userId) => pushOverlay({ type: "profile", userId });
+  const onOpenInbox = () => pushOverlay({ type: "inbox" });
+  const onOpenChat = (chatId) => pushOverlay({ type: "chat", chatId });
 
   const handleDrink = (item) => {
     setDrinkDraft({
@@ -227,6 +256,7 @@ export default function VineaApp() {
   const handleEditPost = (post) => {
     setDrinkDraft(null);
     setEditingPost(post);
+    closeOverlay();
     setTab("post");
   };
 
@@ -283,13 +313,9 @@ export default function VineaApp() {
     const isFollowing = following.includes(person.id);
     const followingUserIds = isFollowing ? following.filter((id) => id !== person.id) : [...following, person.id];
     if (await updateAccountFields({ followingUserIds })) {
-      showToast(isFollowing ? `${person.name}さんのフォローを解除しました` : `${person.name}さんをフォローしました`);
+      const personName = person.name || person.displayName || person.username || "相手";
+      showToast(isFollowing ? `${personName}さんのフォローを解除しました` : `${personName}さんをフォローしました`);
     }
-  };
-
-  const handleMarkMessagesRead = async () => {
-    const receivedCheers = (user?.receivedCheers || []).map((message) => ({ ...message, read: true }));
-    await updateAccountFields({ receivedCheers });
   };
 
   if (!authChecked) {
@@ -324,12 +350,47 @@ export default function VineaApp() {
       )}
 
       {user && !showOnboarding && !scanOpen && <>
-        {!hasScreenHeader && <SafeAreaHeader />}
+        {!overlay && !hasScreenHeader && <SafeAreaHeader />}
 
         <PageScrollArea>
-          {tab === "home" && <Home currentUser={user} onToast={showToast} onEditPost={handleEditPost} onDeletePost={handleDeletePost} onMarkMessagesRead={handleMarkMessagesRead} />}
-          {tab === "discover" && <Discover myTags={myTags} onToast={showToast} messagingDisabled={isSafetyRestricted} followingUserIds={user?.followingUserIds || []} onToggleFollow={handleToggleFollow} />}
-          {tab === "post" && (
+          {overlay?.type === "post" && (
+            <PostDetail
+              postId={overlay.postId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenProfile={onOpenProfile}
+              onOpenChat={onOpenChat}
+              onEdit={handleEditPost}
+              onDelete={handleDeletePost}
+              onToast={showToast}
+            />
+          )}
+          {overlay?.type === "profile" && (
+            <UserProfile
+              userId={overlay.userId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenPost={onOpenPost}
+              onToast={showToast}
+            />
+          )}
+          {overlay?.type === "inbox" && (
+            <Inbox currentUser={user} onBack={closeOverlay} onOpenChat={onOpenChat} onToast={showToast} />
+          )}
+          {overlay?.type === "chat" && (
+            <Chat
+              chatId={overlay.chatId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenProfile={onOpenProfile}
+              onOpenPost={onOpenPost}
+              onToast={showToast}
+            />
+          )}
+
+          {!overlay && tab === "home" && <Home currentUser={user} onToast={showToast} onOpenPost={onOpenPost} onOpenProfile={onOpenProfile} onOpenInbox={onOpenInbox} />}
+          {!overlay && tab === "discover" && <Discover currentUser={user} onToast={showToast} followingUserIds={user?.followingUserIds || []} onToggleFollow={handleToggleFollow} onOpenProfile={onOpenProfile} />}
+          {!overlay && tab === "post" && (
             <Post
               draft={drinkDraft}
               scanDraft={postScanDraft}
@@ -374,7 +435,7 @@ export default function VineaApp() {
             />
           )}
 
-          {tab === "community" && <Community
+          {!overlay && tab === "community" && <Community
             isPremium={isPremium && !isSafetyRestricted}
             isSafetyRestricted={isSafetyRestricted}
             joinedOpenChatIds={user?.joinedOpenChatIds || []}
@@ -415,7 +476,7 @@ export default function VineaApp() {
             onUpgrade={() => { setIsPremium(true); showToast("月額プランに加入しました ✨"); }}
             onToast={showToast}
           />}
-          {tab === "profile" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
+          {!overlay && tab === "profile" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
             onAddWine={() => setScanOpen(true)}
             onDrink={handleDrink}
             onEditPost={handleEditPost}
@@ -483,7 +544,7 @@ export default function VineaApp() {
         </PageScrollArea>
 
         <Toast>{toast}</Toast>
-        <BottomNavigation items={tabs} activeId={tab} onChange={setTab} />
+        <BottomNavigation items={tabs} activeId={tab} onChange={changeTab} />
       </>}
     </AppFrame>
   );
