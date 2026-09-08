@@ -9,7 +9,9 @@ export function Chip({ active = false, onClick, children, className, ...props })
       onClick={onClick}
       className={cn(
         "inline-flex min-h-7 items-center justify-center gap-1 rounded-pill border px-3 py-1 font-ui text-[11px] leading-4 transition duration-200",
-        active ? "border-bordeaux bg-bordeaux text-surface" : "border-line bg-surface text-ink-muted",
+        active
+          ? "border-[#6F1835] bg-[#6F1835] text-[#FFFFFF] shadow-sm font-medium"
+          : "border-[#D8CFCB] bg-[#FFFDF9] text-[#2A1F23] hover:border-[#6F1835]",
         onClick && "min-h-11 min-w-11 cursor-pointer touch-manipulation hover:border-bordeaux/50 active:scale-[.98] motion-reduce:transition-none motion-reduce:active:scale-100",
         className,
       )}

@@ -1,7 +1,18 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { auth, db } from "../firebase";
+import { signOut } from "firebase/auth";
+import { doc, getDoc, updateDoc, collection, query, where, onSnapshot, arrayUnion, arrayRemove } from "firebase/firestore";
 import { COMMUNITIES, OPEN_CHATS, SAMPLE_USERS } from "../data/constants";
 import TasteProfile from "./TasteProfile.jsx";
+import Cellar from "./Cellar.jsx";
+import PostDetail from "./PostDetail.jsx";
 import { Button, Card, Chip, Icon } from "./ui/index.js";
+
+const PROFILE_TABS = [
+  { id: "posts", label: "投稿", icon: "grid" },
+  { id: "cellar", label: "セラー", icon: "wine" },
+  { id: "taste", label: "香り", icon: "star" },
+];
 
 const inputClass = "w-full rounded-[10px] border border-line bg-surface px-3.5 py-3 text-[13px] text-ink outline-none transition placeholder:text-ink-muted/60 focus:border-bordeaux/50 focus:ring-2 focus:ring-bordeaux/10";
 
@@ -73,21 +84,89 @@ function Avatar({ image, name, size = "large" }) {
 
 function Profile({
   records = [],
+  cellarItems = [],
   isPremium = false,
   user = {},
+  onLogout = () => { },
+  onAddWine = () => { },
+  onDrink = () => { },
   onUpdateProfile = () => ({ ok: false }),
-  onUpdateNotifications = () => {},
+  onUpdateNotifications = () => { },
   onUpdateCredentials = async () => ({ ok: false }),
   onUpdateProfileDetails = () => false,
-  onUpdateSafetyLists = () => {},
-  onReplayOnboarding = () => {},
+  onUpdateSafetyLists = () => { },
+  onReplayOnboarding = () => { },
+  onEditPost = () => { },
+  onDeletePost = async () => { },
+  onToggleFollow = () => { },
 }) {
+  const [activeTab, setActiveTab] = useState("posts");
+  const [connectionsTab, setConnectionsTab] = useState("followers");
+  const [ownPosts, setOwnPosts] = useState([]);
+  const [openPostId, setOpenPostId] = useState(null);
+
+  useEffect(() => {
+    if (openPostId && !ownPosts.some((post) => post.id === openPostId)) setOpenPostId(null);
+  }, [openPostId, ownPosts]);
+
+  useEffect(() => {
+    if (!user?.id) { setOwnPosts([]); return; }
+    const q = query(collection(db, "posts"), where("userId", "==", user.id));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const items = snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
+        items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setOwnPosts(items);
+      },
+      (error) => console.error("投稿の読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, [user?.id]);
+
+  const toggleLike = async (post) => {
+    if (!user?.id) return;
+    const liked = (post.likedBy || []).includes(user.id);
+    try {
+      await updateDoc(doc(db, "posts", post.id), {
+        likedBy: liked ? arrayRemove(user.id) : arrayUnion(user.id),
+      });
+    } catch (error) {
+      console.error("いいねの更新に失敗しました:", error);
+    }
+  };
+
+  useEffect(() => {
+    const loadProfile = async () => {
+      const user = auth.currentUser;
+
+      if (!user) {
+        console.log("ログイン中のユーザーが見つかりません");
+        return;
+      }
+
+      const userRef = doc(db, "users", user.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (userSnap.exists()) {
+        setProfileForm((prev) => ({
+          ...prev,
+          ...userSnap.data(),
+        }));
+      } else {
+        console.log("プロフィールデータが見つかりません");
+      }
+    };
+
+    loadProfile();
+  }, []);
   const [settingsPage, setSettingsPage] = useState(null);
   const [username, setUsername] = useState(user?.username || "");
   const [error, setError] = useState("");
   const [securityForm, setSecurityForm] = useState({ email: user?.email || "", currentPassword: "", newPassword: "", confirmPassword: "" });
   const [securityLoading, setSecurityLoading] = useState(false);
   const [profileForm, setProfileForm] = useState({
+    username: user?.username || "",
     displayName: user?.displayName || user?.username || "",
     location: user?.location || "",
     comment: user?.comment || "",
@@ -98,35 +177,36 @@ function Profile({
 
   useEffect(() => {
     setUsername(user?.username || "");
-    setSecurityForm((current) => ({ ...current, email: user?.email || "" }));
-    setProfileForm({
-      displayName: user?.displayName || user?.username || "",
-      location: user?.location || "",
-      comment: user?.comment || "",
-      memorableWine: user?.memorableWine || "",
-      birthMonth: user?.birthMonth || "",
-      profileImage: user?.profileImage || "",
-    });
-  }, [user?.displayName, user?.username, user?.email, user?.location, user?.comment, user?.memorableWine, user?.birthMonth, user?.profileImage]);
-
+    setSecurityForm((current) => ({
+      ...current, email: user?.email || ""
+    }));
+  }, [user?.username, user?.email]);
   const tagCount = useMemo(() => {
     const count = {};
-    records.forEach((record) => (record.aroma || []).forEach((aroma) => { count[aroma] = (count[aroma] || 0) + 1; }));
+    ownPosts.forEach((post) => (post.aromas || post.aroma || []).forEach((aroma) => { count[aroma] = (count[aroma] || 0) + 1; }));
     return Object.entries(count).sort((a, b) => b[1] - a[1]);
-  }, [records]);
+  }, [ownPosts]);
 
   const joinedCommunities = COMMUNITIES.filter((community) => (user?.joinedCommunityIds || []).includes(community.id));
   const allOpenChats = [...OPEN_CHATS, ...(user?.createdOpenChats || [])];
   const joinedOpenChats = allOpenChats.filter((chat) => (user?.joinedOpenChatIds || []).includes(chat.id));
   const displayName = user?.displayName || user?.username || "宵子";
 
-  const navigate = (page) => { setError(""); setSettingsPage(page); };
+  const navigate = async (page) => {
+    setError("");
 
-  const saveUsername = (event) => {
+    if (page === "logout") {
+      await handleLogout();
+      return;
+    }
+
+    setSettingsPage(page);
+  };
+  const saveUsername = async (event) => {
     event.preventDefault();
     const nextUsername = username.trim();
     if (!/^[A-Za-z0-9]{2,}$/.test(nextUsername)) return setError("ユーザーネームは英数字のみ、2文字以上で入力してください。");
-    const result = onUpdateProfile({ displayName: user?.displayName || nextUsername, username: nextUsername });
+    const result = await onUpdateProfile({ displayName: user?.displayName || nextUsername, username: nextUsername });
     if (!result?.ok) return setError(result?.reason === "duplicate" ? "このユーザーネームはすでに使われています。" : "プロフィールを保存できませんでした。");
     navigate("menu");
   };
@@ -143,13 +223,13 @@ function Profile({
     reader.readAsDataURL(file);
   };
 
-  const saveProfileDetails = (event) => {
+  const saveProfileDetails = async (event) => {
     event.preventDefault();
     const nextName = profileForm.displayName.trim();
     if (!nextName) return setError("名前を入力してください。");
     if (!/^[\p{Script=Han}\p{Script=Hiragana}A-Za-z0-9]+$/u.test(nextName)) return setError("名前には漢字、ひらがな、アルファベット、数字のみ使用できます。");
     const nextProfile = { ...profileForm, displayName: nextName, location: profileForm.location.trim(), comment: profileForm.comment.trim(), memorableWine: profileForm.memorableWine.trim() };
-    if (!onUpdateProfileDetails(nextProfile)) return setError("プロフィールを保存できませんでした。");
+    if (!(await onUpdateProfileDetails(nextProfile))) return setError("プロフィールを保存できませんでした。");
     navigate(null);
   };
 
@@ -165,7 +245,7 @@ function Profile({
     const result = await onUpdateCredentials({ email, currentPassword: securityForm.currentPassword, newPassword: securityForm.newPassword });
     setSecurityLoading(false);
     if (!result?.ok) {
-      const messages = { "incorrect-password": "現在のパスワードが違います。", "duplicate-email": "このメールアドレスはすでに登録されています。" };
+      const messages = { "incorrect-password": "現在のパスワードが違います。", "duplicate-email": "このメールアドレスはすでに登録されています。", "too-many-requests": "試行回数が多すぎます。しばらくしてからお試しください。", "invalid-email": "メールアドレスの形式が正しくありません。", "weak-password": "パスワードが弱すぎます。8文字以上で設定してください。" };
       return setError(messages[result?.reason] || "ログイン情報を保存できませんでした。");
     }
     setSecurityForm({ email, currentPassword: "", newPassword: "", confirmPassword: "" });
@@ -176,7 +256,15 @@ function Profile({
     setProfileForm({ displayName, location: user?.location || "", comment: user?.comment || "", memorableWine: user?.memorableWine || "", birthMonth: user?.birthMonth || "", profileImage: user?.profileImage || "" });
     navigate(null);
   };
-
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      onLogout();
+    } catch (error) {
+      console.error("ログアウトエラー:", error);
+      alert("ログアウトに失敗しました。");
+    }
+  };
   const shell = (title, back, content) => (
     <div className="vinea-profile-page -mt-1 pb-3">
       <style>{`header:has(+ main .vinea-profile-page) { display: none; }`}</style>
@@ -185,32 +273,34 @@ function Profile({
     </div>
   );
 
-  if (settingsPage === "taste") {
-    return shell("味わいプロフィール", () => navigate(null), (
-      <div className="profile-taste-embed">
-        <style>{`.profile-taste-embed .vinea-taste-page > header { display: none; } .profile-taste-embed .vinea-taste-page { margin-top: 0; }`}</style>
-        <TasteProfile />
-      </div>
-    ));
-  }
-
   if (settingsPage === "menu") {
     const groups = [
-      { label: "アカウント", items: [
-        { id: "profile", title: "ユーザーネーム変更", caption: `@${user?.username || ""}` },
-        { id: "security", title: "メールアドレス／パスワード変更", caption: user?.email || "ログイン情報の管理" },
-      ] },
+      {
+        label: "アカウント", items: [
+          { id: "profile", title: "ユーザーネーム変更", caption: `@${user?.username || ""}` },
+          { id: "security", title: "メールアドレス／パスワード変更", caption: user?.email || "ログイン情報の管理" },
+        ]
+      },
       { label: "通知", items: [{ id: "notifications", title: "通知設定", caption: "乾杯・メッセージ・運営からのお知らせ" }] },
-      { label: "プライバシーと安全", items: [
-        { id: "blocked-users", title: "ブロックしたユーザー", caption: `${user?.blockedUserIds?.length || 0}人` },
-        { id: "hidden-chats", title: "非表示にしたオプチャ", caption: `${user?.hiddenOpenChatIds?.length || 0}件` },
-      ] },
-      { label: "サービスについて", items: [
-        { id: "replay-onboarding", title: "オンボーディングをもう一度見る", caption: "Vinèaの世界観と香りの選択を振り返る" },
-        { id: "pricing", title: "料金について" }, { id: "terms", title: "ご利用規約" }, { id: "privacy", title: "プライバシーポリシー" },
-      ] },
-      { label: "アカウント管理", items: [{ id: "account-status", title: "退会／休会", danger: true }] },
-    ];
+      {
+        label: "プライバシーと安全", items: [
+          { id: "blocked-users", title: "ブロックしたユーザー", caption: `${user?.blockedUserIds?.length || 0}人` },
+          { id: "hidden-chats", title: "非表示にしたチャット", caption: `${user?.hiddenOpenChatIds?.length || 0}件` },
+        ]
+      },
+      {
+        label: "サービスについて", items: [
+          { id: "replay-onboarding", title: "オンボーディングをもう一度見る", caption: "Vinèaの世界観と香りの選択を振り返る" },
+          { id: "pricing", title: "料金について" }, { id: "terms", title: "ご利用規約" }, { id: "privacy", title: "プライバシーポリシー" },
+        ]
+      },
+      {
+        label: "アカウント管理",
+        items: [
+          { id: "logout", title: "ログアウト" },
+          { id: "account-status", title: "退会/休会", danger: true }
+        ],
+      },];
     return shell("設定", () => navigate(null), (
       <div className="space-y-5">
         {groups.map((group) => <section key={group.label}><h2 className="mb-2 px-1 text-[9px] font-medium tracking-[.15em] text-ink-muted">{group.label}</h2><Card className="overflow-hidden">{group.items.map((item) => <SettingRow key={item.id} {...item} onClick={() => item.id === "replay-onboarding" ? onReplayOnboarding() : navigate(item.id)} />)}</Card></section>)}
@@ -252,10 +342,44 @@ function Profile({
     return shell("ログイン情報", resetSecurity, <><PageIntro title="メール・パスワード変更" caption="変更の確定には現在のパスワードが必要です。" /><Card as="form" onSubmit={saveCredentials} className="space-y-4 p-4"><Field label="メールアドレス"><input type="email" autoComplete="email" value={securityForm.email} onChange={updateSecurityField("email")} className={inputClass} /></Field><div className="border-t border-line pt-4"><Field label="現在のパスワード" hint="変更を保存するために必要です"><input type="password" autoComplete="current-password" value={securityForm.currentPassword} onChange={updateSecurityField("currentPassword")} className={inputClass} /></Field></div><Field label="新しいパスワード" hint="変更する場合は8文字以上"><input type="password" autoComplete="new-password" value={securityForm.newPassword} onChange={updateSecurityField("newPassword")} placeholder="変更しない場合は空欄" className={inputClass} /></Field><Field label="新しいパスワード（確認）"><input type="password" autoComplete="new-password" value={securityForm.confirmPassword} onChange={updateSecurityField("confirmPassword")} placeholder="もう一度入力" className={inputClass} /></Field><ErrorMessage>{error}</ErrorMessage><Button type="submit" disabled={securityLoading} className="w-full">{securityLoading ? "確認しています…" : "変更を保存"}</Button></Card></>);
   }
 
+  if (settingsPage === "connections") {
+    const followerCount = (user?.followerUserIds || []).length;
+    const followingCount = (user?.followingUserIds || []).length;
+    const entries = (connectionsTab === "followers" ? user?.followerUserIds : user?.followingUserIds) || [];
+    const people = SAMPLE_USERS.filter((person) => entries.includes(person.id));
+    return shell("つながり", () => navigate(null), (
+      <>
+        <div role="tablist" aria-label="つながりの表示切り替え" className="mb-4 grid grid-cols-2 border-b border-line">
+          <button type="button" role="tab" aria-selected={connectionsTab === "followers"} onClick={() => setConnectionsTab("followers")} className={`flex min-h-11 items-center justify-center gap-1 border-b-2 font-ui text-[11px] transition ${connectionsTab === "followers" ? "border-bordeaux text-bordeaux" : "border-transparent text-ink-muted"}`}>フォロワー<span className="opacity-70">（{followerCount}）</span></button>
+          <button type="button" role="tab" aria-selected={connectionsTab === "following"} onClick={() => setConnectionsTab("following")} className={`flex min-h-11 items-center justify-center gap-1 border-b-2 font-ui text-[11px] transition ${connectionsTab === "following" ? "border-bordeaux text-bordeaux" : "border-transparent text-ink-muted"}`}>フォロー中<span className="opacity-70">（{followingCount}）</span></button>
+        </div>
+        {people.length ? (
+          <div className="space-y-2">
+            {people.map((person) => {
+              const following = (user?.followingUserIds || []).includes(person.id);
+              return (
+                <Card key={person.id} className="flex items-center gap-3 p-3">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 font-display text-sm text-bordeaux">{person.name.slice(0, 1)}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-display text-[13px] font-semibold text-ink">{person.name}</p>
+                    <p className="mt-0.5 truncate text-[9px] text-ink-muted">{person.region}</p>
+                  </div>
+                  <Button size="sm" variant={following ? "muted" : "secondary"} className="shrink-0 text-[10px]" onClick={() => onToggleFollow(person)}>{following ? "フォロー中" : "フォロー"}</Button>
+                </Card>
+              );
+            })}
+          </div>
+        ) : (
+          <Card className="border-dashed px-4 py-8 text-center text-[9.5px] text-ink-muted">{connectionsTab === "followers" ? "まだフォロワーはいません" : "まだ誰もフォローしていません"}</Card>
+        )}
+      </>
+    ));
+  }
+
   if (settingsPage === "blocked-users" || settingsPage === "hidden-chats") {
     const blocked = settingsPage === "blocked-users";
     const entries = blocked ? SAMPLE_USERS.filter((person) => (user?.blockedUserIds || []).includes(person.id)) : allOpenChats.filter((chat) => (user?.hiddenOpenChatIds || []).includes(chat.id));
-    return shell(blocked ? "ブロックしたユーザー" : "非表示にしたオプチャ", () => navigate("menu"), <><PageIntro title={blocked ? "接触しない相手" : "検索に表示しない部屋"} caption={blocked ? "会話やオプチャで接触しない相手を管理します。" : "おすすめや検索結果から隠した部屋を管理します。"} /><Card className="overflow-hidden">{entries.length ? entries.map((entry) => <div key={entry.id} className="flex min-h-[58px] items-center gap-3 border-t border-line px-4 py-3 first:border-t-0"><span className="min-w-0 flex-1 truncate font-display text-[12px] text-ink">{entry.name}</span><Button size="sm" variant="secondary" onClick={() => blocked ? onUpdateSafetyLists({ blockedUserIds: (user?.blockedUserIds || []).filter((id) => id !== entry.id) }) : onUpdateSafetyLists({ hiddenOpenChatIds: (user?.hiddenOpenChatIds || []).filter((id) => id !== entry.id) })}>{blocked ? "解除" : "再表示"}</Button></div>) : <p className="px-5 py-8 text-center text-[10px] text-ink-muted">{blocked ? "ブロック中のユーザーはいません" : "非表示中のオプチャはありません"}</p>}</Card>{!blocked ? <p className="mt-3 px-1 text-[9px] leading-5 text-ink-muted">オプチャ内では、相互フォローの相手にだけ名前が表示されます。</p> : null}</>);
+    return shell(blocked ? "ブロックしたユーザー" : "非表示にしたチャット", () => navigate("menu"), <><PageIntro title={blocked ? "接触しない相手" : "検索に表示しない部屋"} caption={blocked ? "会話やチャットで接触しない相手を管理します。" : "おすすめや検索結果から隠した部屋を管理します。"} /><Card className="overflow-hidden">{entries.length ? entries.map((entry) => <div key={entry.id} className="flex min-h-[58px] items-center gap-3 border-t border-line px-4 py-3 first:border-t-0"><span className="min-w-0 flex-1 truncate font-display text-[12px] text-ink">{entry.name}</span><Button size="sm" variant="secondary" onClick={() => blocked ? onUpdateSafetyLists({ blockedUserIds: (user?.blockedUserIds || []).filter((id) => id !== entry.id) }) : onUpdateSafetyLists({ hiddenOpenChatIds: (user?.hiddenOpenChatIds || []).filter((id) => id !== entry.id) })}>{blocked ? "解除" : "再表示"}</Button></div>) : <p className="px-5 py-8 text-center text-[10px] text-ink-muted">{blocked ? "ブロック中のユーザーはいません" : "非表示中のチャットはありません"}</p>}</Card>{!blocked ? <p className="mt-3 px-1 text-[9px] leading-5 text-ink-muted">チャット内では、相互フォローの相手にだけ名前が表示されます。</p> : null}</>);
   }
 
   if (["pricing", "terms", "privacy", "account-status"].includes(settingsPage)) {
@@ -268,33 +392,113 @@ function Profile({
     return shell(info.title, () => navigate("menu"), <><PageIntro title={info.intro} caption="Vinèaを安心してご利用いただくためのご案内です。" /><Card className="p-5 text-[11px] text-ink">{info.body}</Card></>);
   }
 
-  const mainActions = <div className="flex gap-1"><button type="button" onClick={() => navigate("edit-profile")} aria-label="プロフィールを編集" className="min-h-11 rounded-pill border border-bordeaux/40 px-3 text-[10px] font-medium text-bordeaux transition hover:bg-bordeaux/5">編集</button><button type="button" onClick={() => navigate("menu")} aria-label="プロフィール設定を開く" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-muted"><Icon name="settings" size={18} /></button></div>;
+  const mainActions = <button type="button" onClick={() => navigate("menu")} aria-label="プロフィール設定を開く" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition hover:bg-surface-muted"><Icon name="settings" size={19} /></button>;
+
+  const cellarOwnedCount = cellarItems.filter((item) => item.status === "owned" || item.status === "ready").length;
+
+  if (openPostId) {
+    const post = ownPosts.find((item) => item.id === openPostId);
+    if (post) {
+      return (
+        <div className="vinea-profile-page -mt-1 pb-3">
+          <style>{`header:has(+ main .vinea-profile-page) { display: none; }`}</style>
+          <PostDetail
+            post={post}
+            currentUser={user}
+            onBack={() => setOpenPostId(null)}
+            onToggleLike={() => toggleLike(post)}
+            onOpenProfile={() => setOpenPostId(null)}
+            onEdit={onEditPost}
+            onDelete={onDeletePost}
+          />
+        </div>
+      );
+    }
+  }
 
   return (
     <div className="vinea-profile-page -mt-1 pb-3">
       <style>{`header:has(+ main .vinea-profile-page) { display: none; }`}</style>
-      <ProfileHeader actions={mainActions} />
+      <ProfileHeader title={`@${profileForm.username || "username"}`} actions={mainActions} />
 
-      <section className="flex flex-col items-center px-2 pb-5 pt-1 text-center">
+      <section className="flex items-center gap-4 px-1 pb-4 pt-1">
         <Avatar image={user?.profileImage} name={displayName} />
-        <h2 className="mt-3 font-display text-[20px] font-semibold text-ink">{displayName}</h2>
-        <p className="mt-0.5 text-[9px] tracking-[.04em] text-bordeaux">@{user?.username || "username"}</p>
-        <p className="mt-2 text-[9.5px] text-ink-muted">{user?.location || "居住地未設定"} ・ {isPremium ? "月額プラン" : "無料プラン"}{user?.birthMonth ? ` ・ ${user.birthMonth}月生まれ` : ""}</p>
-        {user?.comment ? <p className="mt-3 max-w-[270px] font-display text-[11px] leading-5 text-ink/75">「{user.comment}」</p> : null}
+        <div className="grid flex-1 grid-cols-3 gap-1 text-center">
+          <button type="button" onClick={() => setActiveTab("posts")} className="rounded-[10px] py-1 transition active:scale-95"><strong className="block font-display text-[19px] font-semibold leading-none text-ink">{ownPosts.length}</strong><span className="mt-1.5 block text-[8.5px] tracking-[.06em] text-ink-muted">投稿</span></button>
+          <button type="button" onClick={() => setActiveTab("cellar")} className="rounded-[10px] py-1 transition active:scale-95"><strong className="block font-display text-[19px] font-semibold leading-none text-ink">{cellarOwnedCount}</strong><span className="mt-1.5 block text-[8.5px] tracking-[.06em] text-ink-muted">セラー</span></button>
+          <button type="button" onClick={() => { setConnectionsTab("followers"); navigate("connections"); }} className="rounded-[10px] py-1 transition active:scale-95"><strong className="block font-display text-[19px] font-semibold leading-none text-ink">{user?.followerUserIds?.length || 0}</strong><span className="mt-1.5 block text-[8.5px] tracking-[.06em] text-ink-muted">フォロワー</span></button>
+        </div>
       </section>
 
-      {user?.memorableWine ? <Card className="mb-4 px-4 py-3"><p className="text-[8px] font-medium tracking-[.13em] text-ink-muted">思い出のワイン</p><p className="mt-1 font-display text-[12px] text-ink">{user.memorableWine}</p></Card> : null}
+      <section className="px-1 pb-4">
+        <h2 className="font-display text-[16px] font-semibold text-ink">{profileForm.displayName}</h2>
+        <p className="mt-1 text-[9.5px] text-ink-muted">{profileForm.location || "居住地未設定"} ・ {isPremium ? "月額プラン" : "無料プラン"}</p>
+        {profileForm.comment ? <p className="mt-2 max-w-[280px] font-display text-[11.5px] leading-[1.6] text-ink/80">{profileForm.comment}</p> : null}
+        {user?.memorableWine ? <p className="mt-1.5 text-[9.5px] text-ink-muted"><Icon name="wine" size={11} className="mr-1 inline -translate-y-px text-champagne" />思い出のワイン：{user.memorableWine}</p> : null}
+      </section>
 
-      <div className="mb-2 grid grid-cols-2 gap-2.5">
-        {[{ label: "ワインの記録", value: records.length }, { label: "乾杯", value: 23 }].map((stat) => <Card key={stat.label} elevated className="py-4 text-center"><strong className="block font-display text-[25px] font-semibold leading-none text-bordeaux">{stat.value}</strong><span className="mt-2 block text-[9px] font-medium tracking-[.1em] text-ink-muted">{stat.label}</span></Card>)}
+      <div className="mb-4 px-1">
+        <Button variant="secondary" size="sm" onClick={() => navigate("edit-profile")} className="w-full">プロフィールを編集</Button>
       </div>
-      <div className="mb-5 flex justify-center gap-5 text-[8.5px] text-ink-muted"><span><strong className="font-medium text-ink/65">{user?.followingUserIds?.length || 0}</strong> フォロー</span><span><strong className="font-medium text-ink/65">{user?.followerUserIds?.length || 0}</strong> フォロワー</span></div>
 
-      <button type="button" onClick={() => navigate("taste")} className="group mb-5 flex w-full items-center gap-3 rounded-card bg-bordeaux-deep px-4 py-3.5 text-left text-surface shadow-cta transition hover:bg-bordeaux active:scale-[.99]"><span className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-champagne/50 text-champagne"><Icon name="wine" size={18} /></span><span className="min-w-0 flex-1"><strong className="block font-display text-[13px] font-medium">味わいプロフィール</strong><span className="mt-0.5 block text-[8.5px] text-surface/70">記録から見つけた、あなたらしい好み</span></span><Icon name="chevronRight" size={17} className="text-champagne transition group-hover:translate-x-0.5" /></button>
+      {(joinedCommunities.length + joinedOpenChats.length > 0) && (
+        <section className="mb-4 px-1">
+          <h2 className="mb-2 font-display text-[12px] font-semibold text-ink">参加中のコミュニティ</h2>
+          <div className="space-y-2">
+            {joinedOpenChats.map((chat) => <Card key={chat.id} className="flex items-center gap-3 px-4 py-3"><span className="h-2 w-2 rounded-full bg-bordeaux" /><span className="min-w-0 flex-1 truncate font-display text-[11.5px] text-ink">{chat.name}</span><Chip className="min-h-6 px-2 text-[7.5px]">{chat.type === "official" ? "公式" : "個人枠"}</Chip></Card>)}
+            {joinedCommunities.map((community) => <Card key={community.id} className="flex items-center gap-3 px-4 py-3"><span className="h-2 w-2 rounded-full bg-champagne" /><span className="min-w-0 flex-1 truncate font-display text-[11.5px] text-ink">{community.name}</span><span className="text-[8px] text-ink-muted">{community.members}人</span></Card>)}
+          </div>
+        </section>
+      )}
 
-      <section className="mb-5"><h2 className="mb-2.5 font-display text-[15px] font-semibold text-ink">参加中のコミュニティ</h2>{joinedCommunities.length + joinedOpenChats.length ? <div className="space-y-2">{joinedOpenChats.map((chat) => <Card key={chat.id} className="flex items-center gap-3 px-4 py-3"><span className="h-2 w-2 rounded-full bg-bordeaux" /><span className="min-w-0 flex-1 truncate font-display text-[11.5px] text-ink">{chat.name}</span><Chip className="min-h-6 px-2 text-[7.5px]">{chat.type === "official" ? "公式" : "個人枠"}</Chip></Card>)}{joinedCommunities.map((community) => <Card key={community.id} className="flex items-center gap-3 px-4 py-3"><span className="h-2 w-2 rounded-full bg-champagne" /><span className="min-w-0 flex-1 truncate font-display text-[11.5px] text-ink">{community.name}</span><span className="text-[8px] text-ink-muted">{community.members}人</span></Card>)}</div> : <Card className="border-dashed px-4 py-5 text-center text-[9.5px] text-ink-muted">参加中のコミュニティはまだありません</Card>}</section>
+      <div role="tablist" aria-label="プロフィールの表示切り替え" className="-mx-4 grid grid-cols-3 border-y border-line">
+        {PROFILE_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            onClick={() => setActiveTab(item.id)}
+            className={`flex min-h-11 flex-col items-center justify-center gap-1 py-2.5 font-ui text-[9px] tracking-[.05em] transition ${activeTab === item.id ? "border-b-2 border-bordeaux text-bordeaux" : "border-b-2 border-transparent text-ink-muted"}`}
+          >
+            <Icon name={item.icon} size={17} filled={item.id === "taste" && activeTab === item.id} />
+            {item.label}
+          </button>
+        ))}
+      </div>
 
-      <section><h2 className="mb-2.5 font-display text-[15px] font-semibold text-ink">あなたの香りの傾向</h2>{tagCount.length ? <div className="flex flex-wrap gap-2">{tagCount.map(([tag, count]) => <Chip key={tag} active={count > 1} className={count > 1 ? "border-bordeaux/35 bg-bordeaux/5 text-bordeaux" : ""}>{tag}<span className="ml-1 opacity-55">{count}</span></Chip>)}</div> : <Card className="border-dashed px-4 py-5 text-center text-[9.5px] text-ink-muted">記録が増えると、好みの香りが見えてきます</Card>}</section>
+      <div className="pt-4">
+        {activeTab === "posts" && (
+          ownPosts.length ? (
+            <div className="-mx-1 grid grid-cols-3 gap-1">
+              {ownPosts.map((post) => {
+                const photo = post.photoUrl || post.image || post.photo;
+                return (
+                  <button key={post.id} type="button" onClick={() => setOpenPostId(post.id)} aria-label={post.name || "投稿を開く"} className="aspect-square overflow-hidden rounded-[10px] border border-line bg-surface-muted">
+                    {photo ? <img src={photo} alt={post.name} className="h-full w-full object-cover" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <Card className="border-dashed px-4 py-8 text-center text-[9.5px] text-ink-muted">まだ投稿がありません</Card>
+          )
+        )}
+
+        {activeTab === "cellar" && (
+          <Cellar records={records} cellarItems={cellarItems} onAddWine={onAddWine} onDrink={onDrink} />
+        )}
+
+        {activeTab === "taste" && (
+          <div className="space-y-5">
+            <section><h2 className="mb-2.5 font-display text-[13px] font-semibold text-ink">あなたの香りの傾向</h2>{tagCount.length ? <div className="flex flex-wrap gap-2">{tagCount.map(([tag, count]) => <Chip key={tag} active={count > 1} className={count > 1 ? "border-bordeaux/35 bg-bordeaux/5 text-bordeaux" : ""}>{tag}<span className="ml-1 opacity-55">{count}</span></Chip>)}</div> : <Card className="border-dashed px-4 py-5 text-center text-[9.5px] text-ink-muted">記録が増えると、好みの香りが見えてきます</Card>}</section>
+            <div className="profile-taste-embed -mx-4">
+              <style>{`.profile-taste-embed .vinea-taste-page > header { display: none; } .profile-taste-embed .vinea-taste-page { margin-top: 0; }`}</style>
+              <TasteProfile />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

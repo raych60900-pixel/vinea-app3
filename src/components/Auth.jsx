@@ -1,9 +1,14 @@
 import React, { useState } from "react";
 import { T } from "../utils/tokens";
-
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, EmailAuthProvider, reauthenticateWithCredential, updateEmail, updatePassword, } from "firebase/auth";
+import { auth, db } from "../firebase";
+import { doc, setDoc } from "firebase/firestore";
 const ACCOUNTS_KEY = "vinea.accounts";
-const SESSION_KEY = "vinea.session";
 const DEFAULT_NOTIFICATIONS = { cheers: true, messages: true, announcements: true };
+const DEFAULT_RECEIVED_CHEERS = [
+  { id: "cheer-b-1", senderId: "b", senderName: "澄川", message: "シャブリの記録、共感しかなかったです。今度感想交換しませんか？", createdAt: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(), read: false },
+  { id: "cheer-d-1", senderId: "d", senderName: "冬吾", message: "同じバローロを追いかけている気がします。おすすめの生産者があれば知りたいです。", createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(), read: false },
+];
 const DEFAULT_PROFILE = {
   location: "神戸",
   comment: "関係性の名前は、飲みながらゆっくり決めたい",
@@ -18,6 +23,7 @@ const DEFAULT_PROFILE = {
   blockedByCount: 0,
   followingUserIds: [],
   followerUserIds: ["a", "c"],
+  receivedCheers: DEFAULT_RECEIVED_CHEERS,
 };
 
 const inputStyle = {
@@ -40,41 +46,53 @@ const readAccounts = () => {
   }
 };
 
-const bytesToHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const hydrateAccount = (account) => ({
+  id: account.id,
+  username: account.username,
+  displayName: account.displayName || account.username,
+  email: account.email,
+  notifications: { ...DEFAULT_NOTIFICATIONS, ...account.notifications },
+  location: account.location ?? DEFAULT_PROFILE.location,
+  comment: account.comment ?? DEFAULT_PROFILE.comment,
+  memorableWine: account.memorableWine ?? DEFAULT_PROFILE.memorableWine,
+  birthMonth: account.birthMonth ?? DEFAULT_PROFILE.birthMonth,
+  profileImage: account.profileImage ?? DEFAULT_PROFILE.profileImage,
+  joinedCommunityIds: account.joinedCommunityIds ?? DEFAULT_PROFILE.joinedCommunityIds,
+  joinedOpenChatIds: account.joinedOpenChatIds ?? DEFAULT_PROFILE.joinedOpenChatIds,
+  createdOpenChats: account.createdOpenChats ?? DEFAULT_PROFILE.createdOpenChats,
+  hiddenOpenChatIds: account.hiddenOpenChatIds ?? DEFAULT_PROFILE.hiddenOpenChatIds,
+  blockedUserIds: account.blockedUserIds ?? DEFAULT_PROFILE.blockedUserIds,
+  blockedByCount: account.blockedByCount ?? DEFAULT_PROFILE.blockedByCount,
+  followingUserIds: account.followingUserIds ?? DEFAULT_PROFILE.followingUserIds,
+  followerUserIds: account.followerUserIds ?? DEFAULT_PROFILE.followerUserIds,
+  receivedCheers: account.receivedCheers ?? DEFAULT_PROFILE.receivedCheers,
+});
 
-const hashPassword = async (password, salt) => {
-  const data = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  return bytesToHex(new Uint8Array(digest));
-};
-
-export const getStoredSession = () => {
+// Firebase Authのセッションが本物の情報源。ログイン中のuidに対応するローカル
+// キャッシュが無ければここで作成する（初回ログイン、別ブラウザでの初回アクセス等）。
+export const ensureStoredAccount = (firebaseUser, overrides = {}) => {
   try {
-    const id = localStorage.getItem(SESSION_KEY);
-    if (!id) return null;
-    const account = readAccounts().find((item) => item.id === id);
-    return account ? {
-      id: account.id,
-      username: account.username,
-      displayName: account.displayName || account.username,
-      email: account.email,
-      notifications: { ...DEFAULT_NOTIFICATIONS, ...account.notifications },
-      location: account.location ?? DEFAULT_PROFILE.location,
-      comment: account.comment ?? DEFAULT_PROFILE.comment,
-      memorableWine: account.memorableWine ?? DEFAULT_PROFILE.memorableWine,
-      birthMonth: account.birthMonth ?? DEFAULT_PROFILE.birthMonth,
-      profileImage: account.profileImage ?? DEFAULT_PROFILE.profileImage,
-      joinedCommunityIds: account.joinedCommunityIds ?? DEFAULT_PROFILE.joinedCommunityIds,
-      joinedOpenChatIds: account.joinedOpenChatIds ?? DEFAULT_PROFILE.joinedOpenChatIds,
-      createdOpenChats: account.createdOpenChats ?? DEFAULT_PROFILE.createdOpenChats,
-      hiddenOpenChatIds: account.hiddenOpenChatIds ?? DEFAULT_PROFILE.hiddenOpenChatIds,
-      blockedUserIds: account.blockedUserIds ?? DEFAULT_PROFILE.blockedUserIds,
-      blockedByCount: account.blockedByCount ?? DEFAULT_PROFILE.blockedByCount,
-      followingUserIds: account.followingUserIds ?? DEFAULT_PROFILE.followingUserIds,
-      followerUserIds: account.followerUserIds ?? DEFAULT_PROFILE.followerUserIds,
-    } : null;
+    const accounts = readAccounts();
+    const index = accounts.findIndex((item) => item.id === firebaseUser.uid);
+
+    if (index < 0) {
+      const fallbackName = firebaseUser.email ? firebaseUser.email.split("@")[0] : firebaseUser.uid;
+      const account = {
+        id: firebaseUser.uid,
+        email: firebaseUser.email,
+        username: fallbackName,
+        displayName: fallbackName,
+        notifications: DEFAULT_NOTIFICATIONS,
+        ...DEFAULT_PROFILE,
+        ...overrides,
+      };
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify([...accounts, account]));
+      return hydrateAccount(account);
+    }
+
+    return hydrateAccount(accounts[index]);
   } catch {
-    return null;
+    return hydrateAccount({ id: firebaseUser.uid, email: firebaseUser.email, username: firebaseUser.uid });
   }
 };
 
@@ -121,28 +139,59 @@ export const updateStoredNotifications = (id, notifications) => {
 };
 
 export const updateStoredCredentials = async (id, { email, currentPassword, newPassword }) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== id) {
+    return { ok: false, reason: "not-found" };
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+    await reauthenticateWithCredential(currentUser, credential);
+  } catch (error) {
+    if (error.code === "auth/invalid-credential" || error.code === "auth/wrong-password") {
+      return { ok: false, reason: "incorrect-password" };
+    }
+    if (error.code === "auth/too-many-requests") {
+      return { ok: false, reason: "too-many-requests" };
+    }
+    return { ok: false, reason: "storage" };
+  }
+
+  try {
+    if (email && email !== currentUser.email) {
+      await updateEmail(currentUser, email);
+    }
+    if (newPassword) {
+      await updatePassword(currentUser, newPassword);
+    }
+  } catch (error) {
+    if (error.code === "auth/email-already-in-use") {
+      return { ok: false, reason: "duplicate-email" };
+    }
+    if (error.code === "auth/invalid-email") {
+      return { ok: false, reason: "invalid-email" };
+    }
+    if (error.code === "auth/weak-password") {
+      return { ok: false, reason: "weak-password" };
+    }
+    if (error.code === "auth/requires-recent-login") {
+      return { ok: false, reason: "incorrect-password" };
+    }
+    return { ok: false, reason: "storage" };
+  }
+
   try {
     const accounts = readAccounts();
     const index = accounts.findIndex((item) => item.id === id);
-    if (index < 0) return { ok: false, reason: "not-found" };
-    const account = accounts[index];
-    const currentHash = await hashPassword(currentPassword, account.salt);
-    if (currentHash !== account.passwordHash) return { ok: false, reason: "incorrect-password" };
-    if (accounts.some((item) => item.id !== id && item.email === email)) {
-      return { ok: false, reason: "duplicate-email" };
+    if (index >= 0) {
+      accounts[index] = { ...accounts[index], email };
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
     }
-
-    let passwordUpdate = {};
-    if (newPassword) {
-      const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-      passwordUpdate = { salt, passwordHash: await hashPassword(newPassword, salt) };
-    }
-    accounts[index] = { ...account, email, ...passwordUpdate };
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-    return { ok: true };
   } catch {
-    return { ok: false, reason: "storage" };
+    // localStorageは表示用の副本。真実の情報源はFirebase Auth側にある
   }
+
+  return { ok: true };
 };
 
 function Field({ label, optional, hint, children }) {
@@ -158,10 +207,11 @@ function Field({ label, optional, hint, children }) {
   );
 }
 
-export default function Auth({ onAuthenticated }) {
+export default function Auth({ onSignUpSuccess }) {
   const [view, setView] = useState("welcome");
   const [form, setForm] = useState({ email: "", password: "", age: "", gender: "", username: "", identifier: "" });
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
   const update = (key) => (event) => {
@@ -176,86 +226,144 @@ export default function Auth({ onAuthenticated }) {
 
   const signup = async (event) => {
     event.preventDefault();
+
     const email = form.email.trim().toLowerCase();
     const username = form.username.trim();
     const age = form.age ? Number(form.age) : null;
 
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setError("有効なメールアドレスを入力してください。");
-    if (!/^[A-Za-z0-9]{2,}$/.test(username)) return setError("ユーザーネームは英数字のみ、2文字以上で入力してください。");
-    if (form.password.length < 8) return setError("パスワードは8文字以上で設定してください。");
-    if (age !== null && (!Number.isInteger(age) || age < 20 || age > 120)) return setError("年齢は20〜120の範囲で入力してください。");
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      return setError("有効なメールアドレスを入力してください。");
+    }
 
-    const accounts = readAccounts();
-    if (accounts.some((item) => item.email === email)) return setError("このメールアドレスはすでに登録されています。");
-    if (accounts.some((item) => item.username.toLowerCase() === username.toLowerCase())) return setError("このユーザーネームはすでに使われています。");
+    if (!/^[A-Za-z0-9]{2,}$/.test(username)) {
+      return setError(
+        "ユーザーネームは英数字のみ、2文字以上で入力してください。"
+      );
+    }
+
+    if (form.password.length < 8) {
+      return setError("パスワードは8文字以上で設定してください。");
+    }
+
+    if (
+      age !== null &&
+      (!Number.isInteger(age) || age < 20 || age > 120)
+    ) {
+      return setError("年齢は20〜120の範囲で入力してください。");
+    }
+
+    if (
+      readAccounts().some(
+        (item) => item.username.toLowerCase() === username.toLowerCase()
+      )
+    ) {
+      return setError("このユーザーネームはすでに使われています。");
+    }
 
     setLoading(true);
+
     try {
-      const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-      const account = {
-        id: crypto.randomUUID(),
+      const result = await createUserWithEmailAndPassword(
+        auth,
         email,
-        username,
+        form.password
+      );
+      await setDoc(doc(db, "users", result.user.uid), {
+        email: result.user.email,
+        username: username,
         displayName: username,
-        notifications: DEFAULT_NOTIFICATIONS,
-        ...DEFAULT_PROFILE,
-        age,
+        age: age,
         gender: form.gender || null,
-        salt,
-        passwordHash: await hashPassword(form.password, salt),
-      };
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify([...accounts, account]));
-      localStorage.setItem(SESSION_KEY, account.id);
-      onAuthenticated({ id: account.id, username, displayName: username, email, notifications: DEFAULT_NOTIFICATIONS, ...DEFAULT_PROFILE }, true);
-    } catch {
-      setError("アカウントを保存できませんでした。ブラウザの設定をご確認ください。");
+        location: "神戸",
+        comment: "関係性の名前は、飲みながらゆっくり決めたい",
+        profileImage: "",
+        createdAt: new Date(),
+      });
+      ensureStoredAccount(result.user, { username, displayName: username, age, gender: form.gender || null });
+      onSignUpSuccess();
+    } catch (error) {
+      console.error("Firebase signup error:", error);
+
+      if (error.code === "auth/email-already-in-use") {
+        setError("このメールアドレスはすでに登録されています。");
+      } else if (error.code === "auth/invalid-email") {
+        setError("メールアドレスの形式が正しくありません。");
+      } else if (error.code === "auth/weak-password") {
+        setError("パスワードが弱すぎます。8文字以上で設定してください。");
+      } else {
+        setError("アカウントを作成できませんでした。");
+      }
     } finally {
       setLoading(false);
     }
   };
+
+
 
   const login = async (event) => {
     event.preventDefault();
+
     const identifier = form.identifier.trim().toLowerCase();
-    if (!identifier || !form.password) return setError("ログイン情報を入力してください。");
+
+    if (!identifier || !form.password) {
+      return setError("ログイン情報を入力してください。");
+    }
+
+    if (!identifier.includes("@")) {
+      return setError(
+        "現在はメールアドレスでログインしてください。"
+      );
+    }
 
     setLoading(true);
+
     try {
-      const account = readAccounts().find(
-        (item) => item.email === identifier || item.username.toLowerCase() === identifier,
-      );
-      const passwordHash = account ? await hashPassword(form.password, account.salt) : "";
-      if (!account || account.passwordHash !== passwordHash) {
-        setError("ユーザーネーム／メールアドレス、またはパスワードが違います。");
-        return;
+      // ログイン成功後のuser stateの更新はApp.jsx側のonAuthStateChangedが
+      // Firebaseの認証状態を見て行う（ローカルキャッシュの用意も含む）。
+      await signInWithEmailAndPassword(auth, identifier, form.password);
+    } catch (error) {
+      console.error("Firebase login error:", error);
+
+      if (
+        error.code === "auth/invalid-credential" ||
+        error.code === "auth/wrong-password" ||
+        error.code === "auth/user-not-found"
+      ) {
+        setError(
+          "メールアドレスまたはパスワードが違います。"
+        );
+      } else if (error.code === "auth/invalid-email") {
+        setError("メールアドレスの形式が正しくありません。");
+      } else {
+        setError("ログインできませんでした。");
       }
-      localStorage.setItem(SESSION_KEY, account.id);
-      onAuthenticated({
-        id: account.id,
-        username: account.username,
-        displayName: account.displayName || account.username,
-        email: account.email,
-        notifications: { ...DEFAULT_NOTIFICATIONS, ...account.notifications },
-        location: account.location ?? DEFAULT_PROFILE.location,
-        comment: account.comment ?? DEFAULT_PROFILE.comment,
-        memorableWine: account.memorableWine ?? DEFAULT_PROFILE.memorableWine,
-        birthMonth: account.birthMonth ?? DEFAULT_PROFILE.birthMonth,
-        profileImage: account.profileImage ?? DEFAULT_PROFILE.profileImage,
-        joinedCommunityIds: account.joinedCommunityIds ?? DEFAULT_PROFILE.joinedCommunityIds,
-        joinedOpenChatIds: account.joinedOpenChatIds ?? DEFAULT_PROFILE.joinedOpenChatIds,
-        createdOpenChats: account.createdOpenChats ?? DEFAULT_PROFILE.createdOpenChats,
-        hiddenOpenChatIds: account.hiddenOpenChatIds ?? DEFAULT_PROFILE.hiddenOpenChatIds,
-        blockedUserIds: account.blockedUserIds ?? DEFAULT_PROFILE.blockedUserIds,
-        blockedByCount: account.blockedByCount ?? DEFAULT_PROFILE.blockedByCount,
-        followingUserIds: account.followingUserIds ?? DEFAULT_PROFILE.followingUserIds,
-        followerUserIds: account.followerUserIds ?? DEFAULT_PROFILE.followerUserIds,
-      }, false);
-    } catch {
-      setError("ログインできませんでした。もう一度お試しください。");
     } finally {
       setLoading(false);
     }
   };
+  const resetPassword = async () => {
+    const email = form.identifier.trim();
+
+    if (!email) {
+      return setError("メールアドレスを入力してください。");
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setError("パスワード再設定メールを送信しました。");
+    } catch (error) {
+      console.error(error);
+
+      if (error.code === "auth/invalid-email") {
+        setError("メールアドレスの形式が正しくありません。");
+      } else if (error.code === "auth/user-not-found") {
+        setError("このメールアドレスは登録されていません。");
+      } else {
+        setError("メールを送信できませんでした。");
+      }
+    }
+  };
+
 
   const primaryButton = {
     width: "100%", border: "none", borderRadius: 10, padding: "13px 18px",
@@ -305,7 +413,34 @@ export default function Auth({ onAuthenticated }) {
             <Field label="ユーザーネーム または メールアドレス"><input style={inputStyle} autoComplete="username" value={form.identifier} onChange={update("identifier")} placeholder="username / you@example.com" /></Field>
             <Field label="パスワード"><input style={inputStyle} type="password" autoComplete="current-password" value={form.password} onChange={update("password")} placeholder="パスワード" /></Field>
             {error && <p role="alert" style={{ color: "#DCA0AE", fontSize: 11, lineHeight: 1.7, margin: 0 }}>{error}</p>}
+            {message && (
+              <p
+                role="status"
+                style={{
+                  color: "#8A6B3D",
+                  fontSize: 11,
+                  lineHeight: 1.7,
+                  margin: 0,
+                }}
+              >
+                {message}
+              </p>
+            )}
             <button disabled={loading} style={primaryButton}>{loading ? "ログインしています…" : "ログイン"}</button>
+            <button
+              type="button"
+              onClick={resetPassword}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: T.parchDim,
+                fontSize: 10.5,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              パスワードをお忘れですか？
+            </button>
             <button type="button" onClick={() => changeView("signup")} style={{ border: "none", background: "transparent", color: T.gold, fontSize: 10.5, cursor: "pointer", padding: 6 }}>はじめての方はアカウント作成へ</button>
           </form>
         )}

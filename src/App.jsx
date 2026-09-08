@@ -1,19 +1,36 @@
+import { auth, db } from "./firebase";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  addDoc,
+  serverTimestamp,
+  query,
+  where,
+  orderBy,
+  onSnapshot,
+} from "firebase/firestore";
 import React, { useEffect, useState, useMemo } from "react";
 import { INITIAL_RECORDS } from "./data/constants";
 import Onboarding from "./components/Onboarding";
-import Cellar from "./components/Cellar";
+import Home from "./components/Home";
 import Discover from "./components/Discover";
 import Post from "./components/Post";
 import Community from "./components/Community";
 import Profile from "./components/Profile";
 import LabelScan from "./components/LabelScan";
-import Auth, { getStoredSession, updateStoredCredentials, updateStoredNotifications, updateStoredProfile, updateStoredProfileDetails } from "./components/Auth";
+import Auth, { ensureStoredAccount, updateStoredCredentials, updateStoredNotifications, updateStoredProfile, updateStoredProfileDetails } from "./components/Auth";
 import { AppFrame, BottomNavigation, PageScrollArea, SafeAreaHeader } from "./components/layout";
 import { Toast } from "./components/ui/index.js";
 import { useVineaData } from "./hooks/index.js";
 
+
 const tabs = [
-  { id: "cellar", label: "セラー", icon: "wine" },
+  { id: "home", label: "ホーム", icon: "home" },
   { id: "discover", label: "探す", icon: "search" },
   { id: "post", label: "投稿", icon: "plus" },
   { id: "community", label: "集う", icon: "users" },
@@ -68,24 +85,117 @@ const canonicalCellarToView = (item) => {
 };
 
 export default function VineaApp() {
-  const [user, setUser] = useState(() => getStoredSession());
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [tab, setTab] = useState("cellar");
+  const [tab, setTab] = useState("home");
   const [scanOpen, setScanOpen] = useState(false);
   const [isPremium, setIsPremium] = useState(false);
   const [toast, setToast] = useState(null);
+  const [drinkDraft, setDrinkDraft] = useState(null);
+  const [editingPost, setEditingPost] = useState(null);
+  const [firestorePosts, setFirestorePosts] = useState([]);
   const vineaData = useVineaData(user?.id);
   const isSafetyRestricted = (user?.blockedByCount || 0) >= 5;
-  const hasScreenHeader = tab === "cellar" || tab === "discover" || tab === "post";
+  const hasScreenHeader = tab === "home" || tab === "discover" || tab === "post";
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) {
+        setUser(null);
+        setAuthChecked(true);
+        return;
+      }
+
+      const localAccount = ensureStoredAccount(firebaseUser);
+
+      try {
+        const snapshot = await getDoc(doc(db, "users", firebaseUser.uid));
+        if (snapshot.exists()) {
+          const firestoreProfile = snapshot.data();
+          updateStoredProfileDetails(firebaseUser.uid, firestoreProfile);
+          setUser({ ...localAccount, ...firestoreProfile, id: firebaseUser.uid });
+        } else {
+          setUser(localAccount);
+        }
+      } catch (error) {
+        console.error("プロフィールの取得に失敗しました:", error);
+        setUser(localAccount);
+      }
+
+      setAuthChecked(true);
+    });
+
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     if (user?.id) vineaData.refresh();
   }, [user?.id, vineaData.refresh]);
+  useEffect(() => {
+    if (!user?.id) {
+      setFirestorePosts([]);
+      return;
+    }
 
-  const records = useMemo(
-    () => vineaData.records.length ? vineaData.records.map(canonicalRecordToLegacy) : INITIAL_RECORDS,
-    [vineaData.records],
-  );
+    const postsQuery = query(collection(db, "posts"), where("userId", "==", user.id));
+    const unsubscribe = onSnapshot(
+      postsQuery,
+      (snapshot) => {
+        const posts = snapshot.docs.map((postDoc) => ({
+          ...postDoc.data(),
+          id: postDoc.id,
+        }));
+
+        posts.sort((a, b) => {
+          const aTime = a.createdAt?.toMillis?.() || 0;
+          const bTime = b.createdAt?.toMillis?.() || 0;
+          return bTime - aTime;
+        });
+
+        setFirestorePosts(posts);
+      },
+      (error) => {
+        console.error("Firestore投稿の読み込みに失敗しました:", error);
+        setFirestorePosts([]);
+      }
+    );
+
+    return unsubscribe;
+  }, [user?.id]);
+
+  const records = useMemo(() => {
+    if (firestorePosts.length > 0) {
+      return firestorePosts.map((post) => ({
+        id: post.id,
+        name: post.name || "名称未設定のワイン",
+        color: post.color || "#4A1220",
+        type: post.type || "赤",
+
+        status: post.status || "finished",
+
+        aroma: post.aromas || post.aroma || [],
+        flavors: post.tastes || post.flavors || [],
+        pairings: post.pairings || [],
+        location: post.location || "",
+        note: post.note || "",
+        finish: Number(post.finish) || 0,
+        rating: Number(post.rating) || 0,
+        visibility: post.visibility || "public",
+        photo: post.photoUrl || post.image || post.photo || "",
+        image: post.photoUrl || post.image || post.photo || "",
+        date: post.createdAt?.toDate
+          ? post.createdAt.toDate().toLocaleDateString("ja-JP")
+          : "今日",
+      }));
+    }
+
+    if (vineaData.records.length > 0) {
+      return vineaData.records.map(canonicalRecordToLegacy);
+    }
+
+    return INITIAL_RECORDS;
+  }, [firestorePosts, vineaData.records]);
   const cellarItems = useMemo(() => vineaData.cellarItems.map(canonicalCellarToView), [vineaData.cellarItems]);
   const postScanDraft = useMemo(() => vineaData.scanDraft ? {
     ...vineaData.scanDraft,
@@ -98,62 +208,172 @@ export default function VineaApp() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2600); };
 
+  const handleDrink = (item) => {
+    setDrinkDraft({
+      sourceCellarItemId: item.id,
+      sourceWineId: item.wineId || item.id,
+      name: item.name || "",
+      type: item.type || "赤",
+      photo: item.image || item.photo || "",
+      location: "",
+      aromas: item.aroma || item.aromas || [],
+      flavors: item.flavors || item.tastes || [],
+      pairings: item.pairings || [],
+    });
+
+    setTab("post");
+  };
+
+  const handleEditPost = (post) => {
+    setDrinkDraft(null);
+    setEditingPost(post);
+    setTab("post");
+  };
+
+  const handleUpdatePost = async (postId, record) => {
+    await updateDoc(doc(db, "posts", postId), {
+      name: record.name,
+      color: record.color,
+      type: record.type,
+      aroma: record.aroma,
+      aromas: record.aroma || [],
+      flavors: record.flavors,
+      tastes: record.flavors || [],
+      pairing: record.pairing,
+      pairings: record.pairings,
+      location: record.location,
+      note: record.note,
+      finish: record.finish,
+      rating: record.rating,
+      visibility: record.visibility,
+      photo: record.photo || "",
+      image: record.photo || "",
+      photoUrl: record.photo || "",
+      updatedAt: serverTimestamp(),
+    });
+    setEditingPost(null);
+    setTab("profile");
+  };
+
+  const handleDeletePost = async (post) => {
+    try {
+      await deleteDoc(doc(db, "posts", post.id));
+      showToast("投稿を削除しました");
+    } catch (error) {
+      console.error("投稿の削除に失敗しました:", error);
+      showToast("投稿を削除できませんでした");
+    }
+  };
+
+  const updateAccountFields = async (updates) => {
+    if (!user) return false;
+    try {
+      await setDoc(doc(db, "users", user.id), updates, { merge: true });
+    } catch (error) {
+      console.error("プロフィールの同期に失敗しました:", error);
+    }
+    if (!updateStoredProfileDetails(user.id, updates)) return false;
+    setUser((current) => ({ ...current, ...updates }));
+    return true;
+  };
+
+  const handleToggleFollow = async (person) => {
+    if (!user) return;
+    const following = user.followingUserIds || [];
+    const isFollowing = following.includes(person.id);
+    const followingUserIds = isFollowing ? following.filter((id) => id !== person.id) : [...following, person.id];
+    if (await updateAccountFields({ followingUserIds })) {
+      showToast(isFollowing ? `${person.name}さんのフォローを解除しました` : `${person.name}さんをフォローしました`);
+    }
+  };
+
+  const handleMarkMessagesRead = async () => {
+    const receivedCheers = (user?.receivedCheers || []).map((message) => ({ ...message, read: true }));
+    await updateAccountFields({ receivedCheers });
+  };
+
+  if (!authChecked) {
+    return <AppFrame />;
+  }
+
   return (
     <AppFrame>
-        {!user && (
-          <Auth onAuthenticated={(account, isNewAccount) => {
-            setUser(account);
-            setShowOnboarding(isNewAccount);
-          }} />
-        )}
+      {!user && (
+        <Auth onSignUpSuccess={() => setShowOnboarding(true)} />
+      )}
 
-        {user && showOnboarding && (
-          <Onboarding onComplete={() => setShowOnboarding(false)} />
-        )}
+      {user && showOnboarding && (
+        <Onboarding onComplete={() => setShowOnboarding(false)} />
+      )}
 
-        {user && !showOnboarding && scanOpen && (
-          <LabelScan
-            onClose={() => setScanOpen(false)}
-            onCreateRecord={(draft) => {
-              vineaData.saveScanDraft(draft);
-              setScanOpen(false);
-              setTab("post");
-            }}
-            onAddToCellar={(wine, overrides) => {
-              const result = vineaData.addToCellar(wine, overrides);
-              if (!result) throw new Error("cellar-save-failed");
-              showToast(`「${wine.name}」をセラーに追加しました`);
-              return result;
-            }}
-          />
-        )}
+      {user && !showOnboarding && scanOpen && (
+        <LabelScan
+          onClose={() => setScanOpen(false)}
+          onCreateRecord={(draft) => {
+            vineaData.saveScanDraft(draft);
+            setScanOpen(false);
+            setTab("post");
+          }}
+          onAddToCellar={(wine, overrides) => {
+            const result = vineaData.addToCellar(wine, overrides);
+            if (!result) throw new Error("cellar-save-failed");
+            showToast(`「${wine.name}」をセラーに追加しました`);
+            return result;
+          }}
+        />
+      )}
 
-        {user && !showOnboarding && !scanOpen && <>
+      {user && !showOnboarding && !scanOpen && <>
         {!hasScreenHeader && <SafeAreaHeader />}
 
         <PageScrollArea>
-          {tab === "cellar" && <Cellar records={records} cellarItems={cellarItems} onAddWine={() => setScanOpen(true)} />}
-          {tab === "discover" && <Discover myTags={myTags} onToast={showToast} messagingDisabled={isSafetyRestricted} followingUserIds={user?.followingUserIds || []} onToggleFollow={(person) => {
-            if (!user) return;
-            const following = user.followingUserIds || [];
-            const isFollowing = following.includes(person.id);
-            const followingUserIds = isFollowing ? following.filter((id) => id !== person.id) : [...following, person.id];
-            if (updateStoredProfileDetails(user.id, { followingUserIds })) {
-              setUser((current) => ({ ...current, followingUserIds }));
-              showToast(isFollowing ? `${person.name}さんのフォローを解除しました` : `${person.name}さんをフォローしました`);
-            }
-          }} />}
-          {tab === "post" && <Post scanDraft={postScanDraft} onClose={() => setTab("cellar")} onAdd={(record) => {
-            const result = vineaData.savePost({
-              ...record,
-              image: record.photo,
-              photoUrl: record.photo,
-              aromas: record.aroma,
-              tastes: record.flavors,
-            });
-            if (!result) throw new Error("post-save-failed");
-            setTab("cellar");
-          }} onToast={showToast} />}
+          {tab === "home" && <Home currentUser={user} onToast={showToast} onEditPost={handleEditPost} onDeletePost={handleDeletePost} onMarkMessagesRead={handleMarkMessagesRead} />}
+          {tab === "discover" && <Discover myTags={myTags} onToast={showToast} messagingDisabled={isSafetyRestricted} followingUserIds={user?.followingUserIds || []} onToggleFollow={handleToggleFollow} />}
+          {tab === "post" && (
+            <Post
+              draft={drinkDraft}
+              scanDraft={postScanDraft}
+              editingPost={editingPost}
+              onUpdate={handleUpdatePost}
+              onClose={() => {
+                setDrinkDraft(null);
+                setEditingPost(null);
+                setTab("profile");
+              }} onAdd={async (record) => {
+                if (!user) {
+                  throw new Error("ログイン情報がありません");
+                }
+
+                await addDoc(collection(db, "posts"), {
+                  ...record,
+                  userId: user.id,
+                  authorName: user.displayName || user.username || "",
+                  authorPhoto: user.profileImage || "",
+                  status: "finished",
+                  ready: false,
+                  image: record.photo || "",
+                  photoUrl: record.photo || "",
+                  aromas: record.aroma || "",
+                  tastes: record.flavors || [],
+                  likedBy: [],
+                  createdAt: serverTimestamp(),
+                });
+
+                const localResult = vineaData.savePost({
+                  ...record,
+                  status: "finished",
+                });
+
+                if (!localResult) {
+                  console.warn("セラー状態の更新に失敗しました");
+                }
+                setDrinkDraft(null);
+                setTab("profile");
+              }}
+              onToast={showToast}
+            />
+          )}
+
           {tab === "community" && <Community
             isPremium={isPremium && !isSafetyRestricted}
             isSafetyRestricted={isSafetyRestricted}
@@ -163,55 +383,71 @@ export default function VineaApp() {
             blockedUserIds={user?.blockedUserIds || []}
             followingUserIds={user?.followingUserIds || []}
             followerUserIds={user?.followerUserIds || []}
-            onJoin={(chat) => {
+            onJoin={async (chat) => {
               if (!user) return;
               const joinedOpenChatIds = [...new Set([...(user.joinedOpenChatIds || []), chat.id])];
-              if (updateStoredProfileDetails(user.id, { joinedOpenChatIds })) {
-                setUser((current) => ({ ...current, joinedOpenChatIds }));
+              if (await updateAccountFields({ joinedOpenChatIds })) {
                 showToast(`「${chat.name}」に参加しました`);
               }
             }}
-            onHide={(chat) => {
+            onHide={async (chat) => {
               if (!user) return;
               const hiddenOpenChatIds = [...new Set([...(user.hiddenOpenChatIds || []), chat.id])];
-              if (updateStoredProfileDetails(user.id, { hiddenOpenChatIds })) {
-                setUser((current) => ({ ...current, hiddenOpenChatIds }));
+              if (await updateAccountFields({ hiddenOpenChatIds })) {
                 showToast(`「${chat.name}」を非表示にしました`);
               }
             }}
-            onCreate={(chat) => {
+            onCreate={async (chat) => {
               if (!user) return false;
               const createdOpenChats = [...(user.createdOpenChats || []), chat];
               const joinedOpenChatIds = [...new Set([...(user.joinedOpenChatIds || []), chat.id])];
-              if (!updateStoredProfileDetails(user.id, { createdOpenChats, joinedOpenChatIds })) return false;
-              setUser((current) => ({ ...current, createdOpenChats, joinedOpenChatIds }));
-              showToast(`「${chat.name}」を作成しました`);
-              return true;
+              const ok = await updateAccountFields({ createdOpenChats, joinedOpenChatIds });
+              if (ok) showToast(`「${chat.name}」を作成しました`);
+              return ok;
             }}
-            onBlockUser={(person) => {
+            onBlockUser={async (person) => {
               if (!user) return;
               const blockedUserIds = [...new Set([...(user.blockedUserIds || []), person.id])];
-              if (updateStoredProfileDetails(user.id, { blockedUserIds })) {
-                setUser((current) => ({ ...current, blockedUserIds }));
+              if (await updateAccountFields({ blockedUserIds })) {
                 showToast(`${person.name}さんをブロックしました`);
               }
             }}
             onUpgrade={() => { setIsPremium(true); showToast("月額プランに加入しました ✨"); }}
             onToast={showToast}
           />}
-          {tab === "profile" && <Profile records={records} isPremium={isPremium && !isSafetyRestricted} user={user}
+          {tab === "profile" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
+            onAddWine={() => setScanOpen(true)}
+            onDrink={handleDrink}
+            onEditPost={handleEditPost}
+            onDeletePost={handleDeletePost}
+            onToggleFollow={handleToggleFollow}
+            onLogout={() => {
+              setUser(null);
+              setTab("home");
+            }}
+
             onReplayOnboarding={() => setShowOnboarding(true)}
-            onUpdateProfile={(profile) => {
+            onUpdateProfile={async (profile) => {
               if (!user) return { ok: false, reason: "not-found" };
               const result = updateStoredProfile(user.id, profile);
               if (result.ok) {
+                try {
+                  await setDoc(doc(db, "users", user.id), profile, { merge: true });
+                } catch (error) {
+                  console.error("ユーザーネームの同期に失敗しました:", error);
+                }
                 setUser((current) => ({ ...current, ...profile }));
                 showToast("プロフィールを更新しました");
               }
               return result;
             }}
-            onUpdateNotifications={(notifications) => {
+            onUpdateNotifications={async (notifications) => {
               if (!user || !updateStoredNotifications(user.id, notifications)) return false;
+              try {
+                await setDoc(doc(db, "users", user.id), { notifications }, { merge: true });
+              } catch (error) {
+                console.error("通知設定の同期に失敗しました:", error);
+              }
               setUser((current) => ({ ...current, notifications }));
               return true;
             }}
@@ -224,23 +460,31 @@ export default function VineaApp() {
               }
               return result;
             }}
-            onUpdateProfileDetails={(profile) => {
-              if (!user || !updateStoredProfileDetails(user.id, profile)) return false;
-              setUser((current) => ({ ...current, ...profile }));
-              showToast("プロフィールを更新しました");
-              return true;
+            onUpdateProfileDetails={async (profile) => {
+              if (!user) return false;
+
+              try {
+                await setDoc(doc(db, "users", user.id), profile, { merge: true });
+                updateStoredProfileDetails(user.id, profile);
+                setUser((current) => ({
+                  ...current,
+                  ...profile,
+                }));
+
+                showToast("プロフィールを更新しました");
+                return true;
+              } catch (error) {
+                console.error("プロフィールの更新に失敗しました:", error);
+                return false;
+              }
             }}
-            onUpdateSafetyLists={(updates) => {
-              if (!user || !updateStoredProfileDetails(user.id, updates)) return false;
-              setUser((current) => ({ ...current, ...updates }));
-              return true;
-            }}
+            onUpdateSafetyLists={(updates) => updateAccountFields(updates)}
           />}
         </PageScrollArea>
 
         <Toast>{toast}</Toast>
         <BottomNavigation items={tabs} activeId={tab} onChange={setTab} />
-        </>}
+      </>}
     </AppFrame>
   );
 }

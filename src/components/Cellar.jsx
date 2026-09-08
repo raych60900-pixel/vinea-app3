@@ -12,7 +12,6 @@ import wineStillLife from "../assets/generated/wine-still-life.png";
 const IMAGES = [wineStillLife, bottleBurgundy, bottleCalifornia, bottlePinot, bottleSparkling];
 const TABS = [
   { id: "owned", label: "所有中" },
-  { id: "ready", label: "飲み頃" },
   { id: "wishlist", label: "飲みたい" },
   { id: "finished", label: "飲了" },
 ];
@@ -34,19 +33,31 @@ function normalizeItem(item, index) {
     rating: item.rating || [4.8, 4.6, 4.7][index % 3],
     reviews: item.reviews || [256, 89, 47][index % 3],
     type: item.type || "赤",
-    status,
+    status: item.status || "owned",
   };
 }
 
-function Cellar({ records = [], cellarItems, onOpenSettings, onAddWine }) {
+function Cellar({
+  records = [],
+  cellarItems,
+  onOpenSettings,
+  onAddWine,
+  onDrink,
+}) {
   const [activeTab, setActiveTab] = useState("owned");
   const [sort, setSort] = useState("newest");
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterType, setFilterType] = useState("すべて");
   const [menuId, setMenuId] = useState(null);
 
-  const items = useMemo(() => (cellarItems?.length ? cellarItems : records).map(normalizeItem), [cellarItems, records]);
-  const stats = useMemo(() => {
+  const items = useMemo(() => {
+    const combinedItems = [
+      ...(cellarItems || []),
+      ...(records || []),
+    ];
+
+    return combinedItems.map(normalizeItem);
+  }, [cellarItems, records]); const stats = useMemo(() => {
     const ownedItems = items.filter((item) => item.status === "owned" || item.status === "ready");
     const readyItems = items.filter((item) => item.status === "ready" || (item.status === "owned" && item.ready));
     return {
@@ -61,7 +72,6 @@ function Cellar({ records = [], cellarItems, onOpenSettings, onAddWine }) {
   const visibleItems = useMemo(() => {
     let next = items.filter((item) => {
       if (activeTab === "owned") return item.status === "owned" || item.status === "ready";
-      if (activeTab === "ready") return item.status === "ready" || (item.status === "owned" && item.ready);
       if (activeTab === "wishlist") return item.status === "wishlist";
       return item.status === "finished";
     });
@@ -80,15 +90,33 @@ function Cellar({ records = [], cellarItems, onOpenSettings, onAddWine }) {
 
       <CellarStats values={stats} />
 
-      <div role="tablist" aria-label="セラーの状態" className="grid grid-cols-4 border-b border-line">
-        {TABS.map((tab) => <button key={tab.id} id={`cellar-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="cellar-tabpanel" onClick={() => { setActiveTab(tab.id); setMenuId(null); }} className={`relative min-h-11 font-display text-[13px] transition ${activeTab === tab.id ? "text-bordeaux" : "text-ink-muted"}`}>{tab.label}{activeTab === tab.id && <span className="absolute inset-x-1 bottom-[-1px] h-0.5 bg-bordeaux motion-safe:animate-vinea-fade" />}</button>)}
+      <div
+        role="tablist"
+        aria-label="セラーの状態"
+        className="grid grid-cols-3 border-b border-line"
+      >        {TABS.map((tab) => <button key={tab.id} id={`cellar-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="cellar-tabpanel" onClick={() => { setActiveTab(tab.id); setMenuId(null); }} className={`relative min-h-11 font-display text-[13px] transition ${activeTab === tab.id ? "text-bordeaux" : "text-ink-muted"}`}>{tab.label}{activeTab === tab.id && <span className="absolute inset-x-1 bottom-[-1px] h-0.5 bg-bordeaux motion-safe:animate-vinea-fade" />}</button>)}
       </div>
 
       <CellarToolbar sort={sort} onSort={setSort} filterOpen={filterOpen} onToggleFilter={() => setFilterOpen((current) => !current)} filterType={filterType} onFilterType={setFilterType} />
 
       <section id="cellar-tabpanel" role="tabpanel" aria-labelledby={`cellar-tab-${activeTab}`} aria-live="polite">
-        {visibleItems.length ? visibleItems.map((item) => <CellarWineRow key={item.id} item={item} menuOpen={menuId === item.id} onToggleMenu={() => setMenuId((current) => current === item.id ? null : item.id)} />) : (
-          <StatePanel title={`${TABS.find((tab) => tab.id === activeTab)?.label}のワインはありません`} description="ワインを追加すると、飲み頃や保管状況をここで管理できます。" />
+        {visibleItems.length ? (
+          visibleItems.map((item) => (
+            <CellarWineRow
+              key={item.id}
+              item={item}
+              menuOpen={menuId === item.id}
+              onToggleMenu={() =>
+                setMenuId((current) => (current === item.id ? null : item.id))
+              }
+              onDrink={() => onDrink?.(item)}
+            />
+          ))
+        ) : (
+          <StatePanel
+            title={`${TABS.find((tab) => tab.id === activeTab)?.label}のワインはありません`}
+            description="ワインを追加すると、飲み頃や保管状況をここで管理できます。"
+          />
         )}
       </section>
 

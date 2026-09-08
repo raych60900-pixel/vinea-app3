@@ -19,15 +19,21 @@ const paths = {
   check: <path d="m5 12 4.2 4.2L19 6.5" />,
   error: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" /></>,
   spinner: <path d="M21 12a9 9 0 1 1-3-6.7" />,
+  home: <><path d="M4 11.5 12 4l8 7.5" /><path d="M6 10v9.5h12V10" /><path d="M10 19.5V14h4v5.5" /></>,
+  grid: <><rect x="3.5" y="3.5" width="6" height="6" rx="1" /><rect x="14.5" y="3.5" width="6" height="6" rx="1" /><rect x="3.5" y="14.5" width="6" height="6" rx="1" /><rect x="14.5" y="14.5" width="6" height="6" rx="1" /></>,
+  heart: <path d="M12 20.5s-7.5-4.6-10-9.3C.4 7.9 2.4 4.5 6 4.5c2 0 3.6 1.1 6 3.6 2.4-2.5 4-3.6 6-3.6 3.6 0 5.6 3.4 4 6.7-2.5 4.7-10 9.3-10 9.3Z" />,
+  trash: <><path d="M4.5 7h15" /><path d="M9.5 7V4.8c0-.44.36-.8.8-.8h3.4c.44 0 .8.36.8.8V7" /><path d="M6.5 7l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12" /><path d="M10 11v6M14 11v6" /></>,
+  edit: <><path d="M4 20h4.2L18.8 9.4a1.7 1.7 0 0 0 0-2.4l-1.8-1.8a1.7 1.7 0 0 0-2.4 0L4 15.8V20Z" /><path d="M13 6.5 17.5 11" /></>,
+  mail: <><rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="m4.5 7 7.5 6 7.5-6" /></>,
 };
 
-export function Icon({ name, size = 24, className, title, strokeWidth = 1.6, ...props }) {
+export function Icon({ name, size = 24, className, title, strokeWidth = 1.6, filled = false, ...props }) {
   return (
     <svg
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      fill="none"
+      fill={filled ? "currentColor" : "none"}
       stroke="currentColor"
       strokeWidth={strokeWidth}
       strokeLinecap="round"

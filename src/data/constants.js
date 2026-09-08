@@ -93,17 +93,17 @@ export const WINE_EVENTS = [
 export const OPEN_CHATS = [
   {
     id: "official-beginner", name: "はじめてのワイン相談室", type: "official", members: 8,
-    desc: "品種や選び方など、最初の疑問を気軽に話す公式オプチャ。", tags: ["初心者", "質問"], recommended: true,
+    desc: "品種や選び方など、最初の疑問を気軽に話す公式チャット。", tags: ["初心者", "質問"], recommended: true,
     participants: [{ id: "a", name: "槙", mutual: true }, { id: "b", name: "澄川", mutual: false }],
   },
   {
     id: "official-pairing", name: "今夜のペアリング", type: "official", members: 10,
-    desc: "今夜の料理に合う一本をみんなで考える公式オプチャ。", tags: ["料理", "ペアリング"], recommended: true,
+    desc: "今夜の料理に合う一本をみんなで考える公式チャット。", tags: ["料理", "ペアリング"], recommended: true,
     participants: [{ id: "c", name: "ほたる", mutual: true }, { id: "d", name: "冬吾", mutual: false }],
   },
   {
     id: "private-orange", name: "オレンジワインの余韻", type: "personal", access: "password", password: "amber8", members: 6,
-    desc: "醸しの香りと静かな余韻について話す少人数オプチャ。", tags: ["オレンジ", "醸し"], recommended: true,
+    desc: "醸しの香りと静かな余韻について話す少人数チャット。", tags: ["オレンジ", "醸し"], recommended: true,
     participants: [{ id: "c", name: "ほたる", mutual: true }, { id: "b", name: "澄川", mutual: false }],
   },
   {

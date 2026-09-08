@@ -1,7 +1,12 @@
 import React from "react";
 import { Icon } from "../ui/index.js";
 
-export function CellarWineRow({ item, menuOpen, onToggleMenu }) {
+export function CellarWineRow({
+  item,
+  menuOpen,
+  onToggleMenu,
+  onDrink,
+}) {
   return (
     <article className="relative grid grid-cols-[76px_minmax(0,1fr)_64px] gap-3 border-b border-line py-3 last:border-b-0">
       <img src={item.image} alt={`${item.name}のボトル`} className="h-[116px] w-[76px] rounded-[10px] bg-[#2b211c] object-cover" />
@@ -26,8 +31,26 @@ export function CellarWineRow({ item, menuOpen, onToggleMenu }) {
         <p className="mt-2">購入日</p>
         <p className="mt-0.5 whitespace-nowrap text-[9px] text-ink">{item.purchaseDate}</p>
         {menuOpen && (
-          <div role="menu" className="absolute right-0 top-8 z-20 w-28 overflow-hidden rounded-control border border-line bg-surface py-1 shadow-card motion-safe:animate-vinea-card">
-            {['詳細を見る', '情報を編集', '飲了にする'].map((label) => <button key={label} type="button" role="menuitem" className="block min-h-11 w-full px-3 py-2 text-left font-ui text-[10px] text-ink hover:bg-surface-muted">{label}</button>)}
+          <div
+            role="menu"
+            className="absolute right-0 top-8 z-20 w-28 overflow-hidden rounded-control border border-line bg-surface py-1 shadow-lg"
+          >
+            <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left">
+              詳細を見る
+            </button>
+
+            <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left">
+              情報を編集
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={onDrink}
+              className="block w-full px-3 py-2 text-left text-bordeaux"
+            >
+              飲んで記録する
+            </button>
           </div>
         )}
       </div>

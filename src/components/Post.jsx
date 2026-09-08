@@ -4,7 +4,7 @@ import { Button, Icon, Rating, SearchField } from "./ui/index.js";
 import { EditableChips } from "./post/EditableChips";
 import { FieldSection } from "./post/FieldSection";
 import { PhotoCard } from "./post/PhotoCard";
-import wineStillLife from "../assets/generated/wine-still-life.png";
+import { PhotoCropModal } from "./post/PhotoCropModal";
 
 const AROMA_SUGGESTIONS = ["ブラックチェリー", "カシス", "スミレ", "樽香", "白い花"];
 const FLAVOR_SUGGESTIONS = ["エレガント", "果実味", "余韻長い", "ミネラル", "しっかり"];
@@ -15,27 +15,28 @@ function initialForm(draft = {}) {
   return {
     name: draft.name || "",
     rating: Number(draft.rating) || 0,
-    aromas: draft.aroma || draft.aromas || ["ブラックチェリー", "カシス", "スミレ"],
-    flavors: draft.flavors || ["エレガント", "果実味", "余韻長い"],
-    pairings: draft.pairings || (draft.pairing ? [draft.pairing] : ["牛フィレ", "ハードチーズ"]),
-    location: draft.location || "",
+    aromas: draft.aroma || draft.aromas || [],
+    flavors: draft.flavors || [],
+    pairings: draft.pairings || [], location: draft.location || "",
     note: draft.note || "",
     finish: Number(draft.finish) || 5,
     visibility: draft.visibility || "public",
     type: draft.type || "赤",
-    photo: draft.photo || wineStillLife,
+    photo: draft.photo || "",
   };
 }
 
-function Post({ onAdd, onToast, onClose = () => {}, draft = null, scanDraft = null }) {
-  const incomingDraft = scanDraft || draft || {};
+function Post({ onAdd, onUpdate, onToast, onClose = () => { }, draft = null, scanDraft = null, editingPost = null }) {
+  const isEditing = Boolean(editingPost);
+  const incomingDraft = editingPost || scanDraft || draft || {};
   const [form, setForm] = useState(() => initialForm(incomingDraft));
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
+  const [cropSrc, setCropSrc] = useState(null);
 
   useEffect(() => {
-    if (draft || scanDraft) setForm(initialForm(scanDraft || draft));
-  }, [draft, scanDraft]);
+    if (editingPost || draft || scanDraft) setForm(initialForm(editingPost || scanDraft || draft));
+  }, [editingPost, draft, scanDraft]);
 
   const setField = (key) => (valueOrEvent) => {
     const value = valueOrEvent?.target ? valueOrEvent.target.value : valueOrEvent;
@@ -65,7 +66,7 @@ function Post({ onAdd, onToast, onClose = () => {}, draft = null, scanDraft = nu
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 320));
       const record = {
-        id: Date.now(),
+        ...(isEditing ? {} : { id: Date.now() }),
         name,
         color: WINE_COLORS[form.type] || WINE_COLORS.赤,
         type: form.type,
@@ -82,24 +83,34 @@ function Post({ onAdd, onToast, onClose = () => {}, draft = null, scanDraft = nu
         date: "今日",
       };
       setStatus("success");
-      onToast?.("ワインの記録を投稿しました 🍷");
+      onToast?.(isEditing ? "投稿を更新しました 🍷" : "ワインの記録を投稿しました 🍷");
       await new Promise((resolve) => window.setTimeout(resolve, 420));
-      onAdd(record);
-      setForm(initialForm());
+      if (isEditing) {
+        await onUpdate(editingPost.id, record);
+      } else {
+        await onAdd(record);
+        setForm(initialForm());
+      }
     } catch {
       setStatus("idle");
-      setError("投稿を保存できませんでした。もう一度お試しください。");
+      setError(isEditing ? "投稿を更新できませんでした。もう一度お試しください。" : "投稿を保存できませんでした。もう一度お試しください。");
     }
   };
 
   return (
+    <>
     <form onSubmit={submit} className="-mx-1 space-y-5 pb-2 text-ink">
       <header className="relative flex min-h-10 items-center justify-center border-b border-line pb-3">
         <button type="button" aria-label="投稿を閉じる" onClick={onClose} className="tap-target absolute -left-2 top-[-8px] inline-flex items-center justify-center text-ink"><Icon name="close" size={23} /></button>
-        <h2 className="font-display text-[20px] font-semibold tracking-[.04em] text-bordeaux">投稿を作成</h2>
+        <h2 className="font-display text-[20px] font-semibold tracking-[.04em] text-bordeaux">{isEditing ? "投稿を編集" : "投稿を作成"}</h2>
       </header>
 
-      <PhotoCard photo={form.photo} onChange={setField("photo")} />
+      <PhotoCard
+        photo={form.photo}
+        onChange={setField("photo")}
+        onPickRaw={setCropSrc}
+        onError={(message) => { setError(message); onToast?.(message); }}
+      />
 
       <FieldSection label="ワイン名">
         <SearchField aria-label="ワイン名" value={form.name} onChange={setField("name")} placeholder="ワイン名を入力" autoComplete="off" />
@@ -153,12 +164,25 @@ function Post({ onAdd, onToast, onClose = () => {}, draft = null, scanDraft = nu
       </FieldSection>
 
       {error && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-3 py-2 font-ui text-xs leading-5 text-red-800 animate-vinea-enter">{error}</p>}
-      {status === "success" && <p role="status" className="rounded-control border border-sage/30 bg-sage/10 px-3 py-2 text-center font-ui text-xs text-sage animate-vinea-enter">投稿を保存しました。セラーへ移動します。</p>}
+      {status === "success" && <p role="status" className="rounded-control border border-sage/30 bg-sage/10 px-3 py-2 text-center font-ui text-xs text-sage animate-vinea-enter">{isEditing ? "更新を保存しました。マイページへ移動します。" : "投稿を保存しました。マイページへ移動します。"}</p>}
 
       <Button type="submit" size="lg" disabled={status === "submitting" || status === "success"} className="w-full font-display tracking-[.14em]">
-        {status === "submitting" ? <><Icon name="spinner" size={18} className="animate-spin" />投稿しています…</> : status === "success" ? <><Icon name="check" size={18} />投稿しました</> : "投稿する"}
+        {status === "submitting"
+          ? <><Icon name="spinner" size={18} className="animate-spin" />{isEditing ? "更新しています…" : "投稿しています…"}</>
+          : status === "success"
+            ? <><Icon name="check" size={18} />{isEditing ? "更新しました" : "投稿しました"}</>
+            : isEditing ? "更新する" : "投稿する"}
       </Button>
     </form>
+
+    {cropSrc && (
+      <PhotoCropModal
+        src={cropSrc}
+        onCancel={() => setCropSrc(null)}
+        onConfirm={(cropped) => { setField("photo")(cropped); setCropSrc(null); }}
+      />
+    )}
+    </>
   );
 }
 
