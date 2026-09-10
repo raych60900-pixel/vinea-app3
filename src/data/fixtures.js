@@ -1,13 +1,17 @@
 import { INITIAL_RECORDS, SAMPLE_USERS } from "./constants.js";
 import { createCellarItem, createRecord, createWine, legacyRecordsToCanonical } from "./models.js";
 import { selectTasteProfile } from "./selectors.js";
+import wineStillLife from "../assets/generated/wine-still-life.png";
+import bottleBurgundyWhite from "../assets/generated/bottle-burgundy-white.png";
+import bottleCaliforniaRed from "../assets/generated/bottle-california-red.png";
+import scanBottleScene from "../assets/generated/scan-bottle-scene.png";
 
 export const FIXTURE_USER_ID = "fixture-user";
 
 export const WINE_FIXTURES = [
-  createWine({ id: "wine-margaux-2015", name: "シャトー・マルゴー 2015", producer: "Chateau Margaux", vintage: 2015, type: "red", country: "フランス", region: "ボルドー", image: "/src/assets/generated/wine-still-life.webp", rating: 4.8, ratingCount: 256, aromas: ["カシス", "杉"], styles: ["エレガント", "果実味", "余韻を楽しむ"], pairings: ["牛フィレ"] }),
-  createWine({ id: "wine-burgundy-2019", name: "ドメーヌ・セルヴォー ピノ・ノワール 2019", vintage: 2019, type: "red", country: "フランス", region: "ブルゴーニュ", image: "/src/assets/generated/bottle-burgundy-white.webp", rating: 4.6, ratingCount: 89, aromas: ["熟した苺", "土"], styles: ["エレガント", "バランス重視"] }),
-  createWine({ id: "wine-california-2018", name: "ケンゾーエステート 紫鈴 2018", vintage: 2018, type: "red", country: "アメリカ", region: "ナパ・ヴァレー", image: "/src/assets/generated/bottle-california-red.webp", rating: 4.7, ratingCount: 47, aromas: ["カシス", "樽香"], styles: ["果実味", "余韻を楽しむ"] }),
+  createWine({ id: "wine-margaux-2015", name: "シャトー・マルゴー 2015", producer: "Chateau Margaux", vintage: 2015, type: "red", country: "フランス", region: "ボルドー", image: wineStillLife, rating: 4.8, ratingCount: 256, aromas: ["カシス", "杉"], styles: ["エレガント", "果実味", "余韻を楽しむ"], pairings: ["牛フィレ"] }),
+  createWine({ id: "wine-burgundy-2019", name: "ドメーヌ・セルヴォー ピノ・ノワール 2019", vintage: 2019, type: "red", country: "フランス", region: "ブルゴーニュ", image: bottleBurgundyWhite, rating: 4.6, ratingCount: 89, aromas: ["熟した苺", "土"], styles: ["エレガント", "バランス重視"] }),
+  createWine({ id: "wine-california-2018", name: "ケンゾーエステート 紫鈴 2018", vintage: 2018, type: "red", country: "アメリカ", region: "ナパ・ヴァレー", image: bottleCaliforniaRed, rating: 4.7, ratingCount: 47, aromas: ["カシス", "樽香"], styles: ["果実味", "余韻を楽しむ"] }),
   createWine({ id: "wine-chablis-2022", name: "シャブリ プルミエ・クリュ 2022", vintage: 2022, type: "white", country: "フランス", region: "ブルゴーニュ", rating: 4.5, ratingCount: 143, aromas: ["火打石", "柑橘", "ミネラル"], styles: ["すっきり", "エレガント"] }),
 ];
 
@@ -42,7 +46,7 @@ export const DISCOVERY_FIXTURE = [
 export const SCAN_RESULT_FIXTURE = {
   id: "scan-lagrange-2016",
   confidence: 0.94,
-  image: "/src/assets/generated/scan-bottle-scene.webp",
+  image: scanBottleScene,
   wine: createWine({ id: "wine-lagrange-2016", name: "シャトー・ラグランジュ 2016", producer: "Chateau Lagrange", vintage: 2016, type: "red", country: "フランス", region: "ボルドー", rating: 4.6, ratingCount: 312, aromas: ["カシス", "杉"], styles: ["しっかりした余韻"] }),
 };
 
