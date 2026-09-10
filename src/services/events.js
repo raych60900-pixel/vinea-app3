@@ -38,6 +38,7 @@ export async function createEvent({
     participantIds = [host.id, ...others];
   }
 
+  const kind = sourceGroupId ? "community" : (host.accountType === "business" ? "business" : "user");
   return addDoc(collection(db, "events"), {
     title,
     description,
@@ -51,10 +52,11 @@ export async function createEvent({
     paymentMethod,
     paymentNote,
     theme,
-    kind: sourceGroupId ? "community" : "user",
+    kind,
     hostId: host.id,
-    hostName: host.displayName || host.username || "",
+    hostName: host.businessName || host.displayName || host.username || "",
     hostPhoto: host.profileImage || "",
+    businessId: host.accountType === "business" ? host.id : null,
     sourceGroupId,
     participantIds,
     bannedIds: [],

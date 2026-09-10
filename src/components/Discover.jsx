@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { db } from "../firebase";
-import { collection, onSnapshot } from "firebase/firestore";
+import { collection, query as firestoreQuery, where, onSnapshot } from "firebase/firestore";
 import { Button, Card, Chip, Icon, SearchField, SectionHeader, Sheet } from "./ui/index.js";
-import { matchScore, isBlockedRelationship } from "../utils/matching.js";
+import { matchScore, businessMatchScore, isBlockedRelationship } from "../utils/matching.js";
+import { BUSINESS_CATEGORIES } from "../data/constants.js";
 import {
   discoveryFilters,
   moodCards,
@@ -50,12 +51,25 @@ function Discover({
   const [sheet, setSheet] = useState(null);
   const [peopleQuery, setPeopleQuery] = useState("");
   const [users, setUsers] = useState([]);
+  const [businessQuery, setBusinessQuery] = useState("");
+  const [businessCategoryFilter, setBusinessCategoryFilter] = useState("");
+  const [businesses, setBusinesses] = useState([]);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
       collection(db, "users"),
       (snapshot) => setUsers(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
       (error) => console.error("ユーザー一覧の読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const q = firestoreQuery(collection(db, "users"), where("accountType", "==", "business"), where("verificationStatus", "==", "verified"));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => setBusinesses(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      (error) => console.error("事業者一覧の読み込みに失敗しました:", error)
     );
     return unsubscribe;
   }, []);
@@ -69,6 +83,17 @@ function Discover({
       .map((person) => ({ ...person, score: matchScore(currentUser, person) }))
       .sort((a, b) => b.score - a.score),
     [users, currentUser, peopleSearchTerm],
+  );
+
+  const businessSearchTerm = normalize(businessQuery);
+  const rankedBusinesses = useMemo(
+    () => businesses
+      .filter((business) => !businessCategoryFilter || business.businessCategory === businessCategoryFilter)
+      .filter((business) => !businessSearchTerm
+        || [business.businessName, business.businessLocation, business.businessArea, ...(business.handledVarietals || []), ...(business.handledRegions || [])].some((value) => normalize(value).includes(businessSearchTerm)))
+      .map((business) => ({ ...business, score: businessMatchScore(currentUser, business) }))
+      .sort((a, b) => b.score - a.score),
+    [businesses, currentUser, businessSearchTerm, businessCategoryFilter],
   );
 
   const matchesFilter = (wine) => activeFilter === "all"
@@ -216,11 +241,19 @@ function Discover({
         </>
       )}
 
-      <section aria-labelledby="people-title">
+      <section aria-labelledby="people-title" className="mb-3">
         <Card className="flex items-center gap-3 bg-gradient-to-r from-surface to-surface-muted/60 p-3.5">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 text-bordeaux"><Icon name="users" size={21} /></span>
           <span className="min-w-0 flex-1"><h2 id="people-title" className="font-display text-[13px] font-semibold text-ink">感性でつながる</h2><p className="mt-0.5 text-[9px] leading-4 text-ink-muted">記録と香りの共鳴から、ワイン仲間を探す</p></span>
           <Button variant="secondary" size="sm" className="shrink-0 px-3 text-[10px]" onClick={openPeople}>探す</Button>
+        </Card>
+      </section>
+
+      <section aria-labelledby="business-title">
+        <Card className="flex items-center gap-3 bg-gradient-to-r from-surface to-surface-muted/60 p-3.5">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 text-bordeaux"><Icon name="wine" size={21} /></span>
+          <span className="min-w-0 flex-1"><h2 id="business-title" className="font-display text-[13px] font-semibold text-ink">事業者を探す</h2><p className="mt-0.5 text-[9px] leading-4 text-ink-muted">取扱品種・産地の相性から、認証済み事業者を探す</p></span>
+          <Button variant="secondary" size="sm" className="shrink-0 px-3 text-[10px]" onClick={() => setSheet({ type: "business" })}>探す</Button>
         </Card>
       </section>
 
@@ -260,6 +293,54 @@ function Discover({
                 <div className="mt-3 flex gap-2">
                   <Button variant={following ? "muted" : "secondary"} size="sm" className="flex-1 text-[10px]" onClick={() => onToggleFollow(person)}>{following ? "フォロー中" : "フォロー"}</Button>
                   <Button size="sm" className="flex-1 text-[10px]" onClick={() => { setSheet(null); onOpenProfile(person.id); }}>プロフィールを見る</Button>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      </Sheet>
+
+      <Sheet open={sheet?.type === "business"} onClose={() => setSheet(null)} labelledBy="business-sheet-title" className="pb-7">
+        <div className="mb-4 flex items-center justify-between">
+          <div><h2 id="business-sheet-title" className="font-display text-xl font-semibold text-bordeaux">事業者を探す</h2><p className="mt-1 text-[10px] text-ink-muted">取扱品種・産地・タイプの重なりから並んでいます</p></div>
+          <button type="button" aria-label="閉じる" onClick={() => setSheet(null)} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted"><Icon name="close" size={18} /></button>
+        </div>
+
+        <SearchField
+          aria-label="事業者名・所在地・品種・産地で検索"
+          placeholder="事業者名・所在地・品種・産地で検索"
+          value={businessQuery}
+          onChange={(event) => setBusinessQuery(event.target.value)}
+          className="mb-3"
+        />
+
+        <div className="mb-3.5 flex flex-wrap gap-1.5">
+          <Chip active={!businessCategoryFilter} onClick={() => setBusinessCategoryFilter("")}>すべて</Chip>
+          {BUSINESS_CATEGORIES.map((category) => (
+            <Chip key={category} active={businessCategoryFilter === category} onClick={() => setBusinessCategoryFilter(businessCategoryFilter === category ? "" : category)}>{category}</Chip>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          {rankedBusinesses.length === 0 && (
+            <p className="px-1 py-6 text-center text-[11px] text-ink-muted">該当する事業者が見つかりませんでした</p>
+          )}
+          {rankedBusinesses.map((business) => {
+            const name = business.businessName || "事業者";
+            const matchedTags = [...(business.handledVarietals || []), ...(business.handledRegions || [])].slice(0, 4);
+            return (
+              <Card as="article" key={business.id} className="p-3.5">
+                <div className="flex items-start gap-3">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bordeaux/8 font-display text-sm text-bordeaux">{name.slice(0, 1)}</span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display text-[14px] font-semibold text-ink">{name}<span className="ml-2 inline-flex items-center gap-1 font-ui text-[9px] font-normal text-champagne"><Icon name="check" size={10} />認証済み</span></h3>
+                    <p className="mt-0.5 font-ui text-[9px] text-ink-muted">{business.businessCategory}{business.businessLocation ? ` ・ ${business.businessLocation}` : ""}</p>
+                    {matchedTags.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{matchedTags.map((tag) => <span key={tag} className="rounded-pill bg-bordeaux/8 px-2 py-0.5 text-[8px] text-bordeaux">{tag}</span>)}</div>}
+                  </div>
+                  <span className="shrink-0 text-right"><strong className="block font-display text-[18px] text-bordeaux">{business.score}</strong><small className="text-[8px] text-ink-muted">% 相性</small></span>
+                </div>
+                <div className="mt-3">
+                  <Button size="sm" className="w-full text-[10px]" onClick={() => { setSheet(null); onOpenProfile(business.id); }}>プロフィールを見る</Button>
                 </div>
               </Card>
             );

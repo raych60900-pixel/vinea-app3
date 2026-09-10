@@ -3,7 +3,7 @@ import { db } from "../../firebase";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { Icon, SearchField, Chip } from "../ui/index.js";
 import { eventMatchScore } from "../../utils/matching.js";
-import { OFFICIAL_EVENTS, GROUP_THEME_TAGS } from "../../data/constants.js";
+import { OFFICIAL_EVENTS, GROUP_THEME_TAGS, EVENT_KIND_LABELS } from "../../data/constants.js";
 import { ensureOfficialEvents, cancelEventApplication } from "../../services/events.js";
 
 const normalize = (value) => String(value || "").normalize("NFKC").toLowerCase().trim();
@@ -35,8 +35,8 @@ function EventCard({ event, score, onOpen, statusLabel }) {
     <button type="button" onClick={onOpen} className="mb-3 block w-full animate-vinea-card rounded-card border border-line bg-surface px-4 py-4 text-left shadow-card transition hover:border-bordeaux/25">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <Eyebrow tone={event.kind === "official" ? "gold" : "muted"}>
-            {event.kind === "official" ? "公式ワイン会" : "ユーザー主催"}
+          <Eyebrow tone={event.kind === "official" || event.kind === "business" ? "gold" : "muted"}>
+            {EVENT_KIND_LABELS[event.kind] || "ユーザー主催"}
           </Eyebrow>
           <h3 className="mt-1.5 font-display text-[16px] font-semibold leading-[1.45] tracking-[.02em] text-ink">{event.title}</h3>
         </div>

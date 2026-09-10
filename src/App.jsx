@@ -22,6 +22,7 @@ import Discover from "./components/Discover";
 import Post from "./components/Post";
 import Community from "./components/Community";
 import Profile from "./components/Profile";
+import BusinessProfile from "./components/BusinessProfile";
 import LabelScan from "./components/LabelScan";
 import PostDetail from "./components/PostDetail";
 import UserProfile from "./components/UserProfile";
@@ -334,7 +335,7 @@ export default function VineaApp() {
   return (
     <AppFrame>
       {!user && (
-        <Auth onSignUpSuccess={() => setShowOnboarding(true)} />
+        <Auth onSignUpSuccess={(accountType) => setShowOnboarding(accountType !== "business")} />
       )}
 
       {user && showOnboarding && (
@@ -380,6 +381,7 @@ export default function VineaApp() {
               currentUser={user}
               onBack={popOverlay}
               onOpenPost={onOpenPost}
+              onOpenEvent={onOpenEvent}
               onToast={showToast}
             />
           )}
@@ -482,7 +484,20 @@ export default function VineaApp() {
             onOpenEventForm={() => openEventForm(null)}
             onToast={showToast}
           />}
-          {!overlay && tab === "profile" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
+          {!overlay && tab === "profile" && user?.accountType === "business" && (
+            <BusinessProfile
+              user={user}
+              onUpdateBusinessProfile={(updates) => updateAccountFields(updates)}
+              onOpenEvent={onOpenEvent}
+              onOpenEventForm={() => openEventForm(null)}
+              onToast={showToast}
+              onLogout={() => {
+                setUser(null);
+                setTab("home");
+              }}
+            />
+          )}
+          {!overlay && tab === "profile" && user?.accountType !== "business" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
             onAddWine={() => setScanOpen(true)}
             onDrink={handleDrink}
             onEditPost={handleEditPost}

@@ -3,7 +3,7 @@ import { db } from "../../firebase";
 import { doc, getDoc, onSnapshot, collection, query, where } from "firebase/firestore";
 import { Button, Icon, Sheet, StatePanel, Card } from "../ui/index.js";
 import { eventMatchScore } from "../../utils/matching.js";
-import { EVENT_PAYMENT_OPTIONS } from "../../data/constants.js";
+import { EVENT_PAYMENT_OPTIONS, EVENT_KIND_LABELS } from "../../data/constants.js";
 import {
   applyToEvent,
   cancelEventApplication,
@@ -47,7 +47,7 @@ function Field({ label, value }) {
   );
 }
 
-const KIND_LABEL = { official: "公式ワイン会", community: "コミュニティ発のワイン会", user: "ユーザー主催のワイン会" };
+const KIND_LABEL = EVENT_KIND_LABELS;
 
 export default function EventDetail({ eventId, currentUser, onBack, onOpenProfile, onOpenEventChat = () => {}, onToast = () => {} }) {
   const [event, setEvent] = useState(null);

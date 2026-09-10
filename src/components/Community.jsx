@@ -144,6 +144,9 @@ function Community({ currentUser, isSafetyRestricted = false, onOpenGroup = () =
   const handleCreateClick = () => {
     if (communityMode === "events") {
       if (isSafetyRestricted) return onToast("安全上の制限によりワイン会を作成できません");
+      if (currentUser?.accountType === "business" && currentUser?.verificationStatus !== "verified") {
+        return onToast("認証が完了するまでワイン会を作成できません");
+      }
       return onOpenEventForm();
     }
     return openCreate();

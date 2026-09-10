@@ -62,9 +62,12 @@ export default function EventForm({ open, onClose, currentUser, sourceGroup = nu
         theme: editingEvent.theme || [],
       });
     } else {
-      setForm({ ...emptyForm, theme: sourceGroup?.theme || [] });
+      const businessTheme = currentUser?.accountType === "business"
+        ? [...new Set([...(currentUser.handledVarietals || []), ...(currentUser.handledRegions || []), ...(currentUser.handledWineTypes || [])])].slice(0, 5)
+        : [];
+      setForm({ ...emptyForm, theme: sourceGroup?.theme || businessTheme });
     }
-  }, [open, editingEvent, sourceGroup]);
+  }, [open, editingEvent, sourceGroup, currentUser]);
 
   const update = (patch) => { setForm((current) => ({ ...current, ...patch })); setError(""); };
 

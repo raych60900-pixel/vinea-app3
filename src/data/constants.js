@@ -190,6 +190,31 @@ export const WINE_EVENTS = [
   { id: "event-2", kind: "オフ会", date: "7月27日", title: "一冊と一本を持ち寄る夜", place: "東京・清澄白河", capacity: 12 },
 ];
 
+export const BUSINESS_CATEGORIES = [
+  "ワインショップ", "インポーター", "ワイナリー", "ワインバー", "レストラン",
+  "ワインスクール", "酒販店", "ホテル・イベント事業者", "その他",
+];
+
+export const BUSINESS_POST_TYPES = [
+  { value: "wine_intro", label: "ワイン紹介" },
+  { value: "producer_intro", label: "生産者紹介" },
+  { value: "tasting_note", label: "テイスティングノート" },
+  { value: "region_guide", label: "産地解説" },
+  { value: "event_announcement", label: "イベント告知" },
+  { value: "story", label: "ワインの背景ストーリー" },
+];
+
+export const PROMO_WARNING_KEYWORDS = [
+  "セール", "今だけ", "残りわずか", "sale", "限定", "激安", "割引", "特価",
+];
+
+export const EVENT_KIND_LABELS = {
+  official: "公式ワイン会",
+  community: "コミュニティ発のワイン会",
+  business: "事業者主催のワイン会",
+  user: "ユーザー主催のワイン会",
+};
+
 export const OPEN_CHATS = [
   {
     id: "official-beginner", name: "はじめてのワイン相談室", type: "official", members: 8,

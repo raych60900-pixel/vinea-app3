@@ -56,6 +56,18 @@ export function eventMatchScore(me, event) {
   return Math.max(18, Math.min(96, score || 18));
 }
 
+/**
+ * ユーザーと事業者の相性スコア(0-100)。フォロワー数ではなく、取扱品種・産地・タイプの
+ * 重なりから算出する。
+ */
+export function businessMatchScore(me, business) {
+  const varietals = overlapScore(me?.favoriteVarietals || [], business?.handledVarietals || []);
+  const regions = overlapScore(me?.favoriteRegions || [], business?.handledRegions || []);
+  const types = overlapScore(me?.favoriteTypes || [], business?.handledWineTypes || []);
+  const weighted = varietals * 0.4 + regions * 0.35 + types * 0.25;
+  return Math.max(18, Math.min(96, Math.round(weighted * 100) || 18));
+}
+
 export function isBlockedRelationship(me, otherUserId) {
   if (!me || !otherUserId) return false;
   const blocked = me.blockedUserIds || [];
