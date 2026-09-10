@@ -308,7 +308,8 @@ export default function EventDetail({ eventId, currentUser, onBack, onOpenProfil
           <div className="space-y-2 pt-1">
             {isHost && (
               <>
-                <Button className="w-full" onClick={() => setManageOpen(true)}>
+                <Button className="w-full" onClick={() => onOpenEventChat(event.id)}><Icon name="mail" size={16} />イベント専用チャットを開く</Button>
+                <Button variant="secondary" className="w-full" onClick={() => setManageOpen(true)}>
                   参加者を管理{pendingApplications.length > 0 ? `（申請${pendingApplications.length}件）` : ""}
                 </Button>
                 <Button variant="secondary" className="w-full" onClick={() => setEditOpen(true)}><Icon name="edit" size={16} />編集する</Button>
