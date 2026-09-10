@@ -71,5 +71,155 @@ service cloud.firestore {
 
       allow read, update, delete: if false;
     }
+
+    match /groups/{groupId} {
+      allow create: if request.auth != null
+                    && (
+                      (request.auth.uid == request.resource.data.hostId && request.auth.uid in request.resource.data.memberIds)
+                      || (request.resource.data.kind == 'official' && request.resource.data.hostId == 'vinea-official')
+                    );
+
+      allow get: if request.auth != null
+                    && (
+                      resource == null
+                      || resource.data.kind in ['official', 'request']
+                      || request.auth.uid in resource.data.memberIds
+                      || exists(/databases/$(database)/documents/groupInvites/$(groupId + '_' + request.auth.uid))
+                    );
+
+      allow list: if request.auth != null
+                    && (
+                      resource.data.kind in ['official', 'request']
+                      || request.auth.uid in resource.data.memberIds
+                    );
+
+      allow update: if request.auth != null
+                    && (
+                      request.auth.uid in resource.data.memberIds
+                      || request.auth.uid == resource.data.hostId
+                      || (
+                        resource.data.kind == 'official'
+                        && (
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+                          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'description', 'theme', 'memberLimit', 'bannedIds', 'sourceChatId', 'createdAt'])
+                        )
+                      )
+                      || (
+                        resource.data.kind == 'invite'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+                        && request.auth.uid in request.resource.data.memberIds
+                        && !(request.auth.uid in resource.data.memberIds)
+                        && get(/databases/$(database)/documents/groupInvites/$(groupId + '_' + request.auth.uid)).data.status == 'accepted'
+                      )
+                    );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if request.auth != null
+                    && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+
+        allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.senderId
+                    && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+      }
+    }
+
+    match /groupJoinRequests/{requestId} {
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.userId
+                    && request.resource.data.hostId == get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.hostId
+                    && get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.kind == 'request';
+
+      allow read: if request.auth != null
+                    && (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.hostId);
+
+      allow update: if request.auth != null
+                    && request.auth.uid == resource.data.hostId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt']);
+
+      allow delete: if request.auth != null
+                    && request.auth.uid == resource.data.userId;
+    }
+
+    match /groupInvites/{inviteId} {
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.inviterId
+                    && request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.memberIds;
+
+      allow read: if request.auth != null
+                    && (request.auth.uid == resource.data.inviteeId
+                        || request.auth.uid == resource.data.inviterId
+                        || request.auth.uid == get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.hostId);
+
+      allow update: if request.auth != null
+                    && (
+                      (request.auth.uid == resource.data.inviteeId
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt']))
+                      || (request.auth.uid == resource.data.inviterId
+                        && request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt', 'createdAt']))
+                    );
+
+      allow delete: if request.auth != null
+                    && (request.auth.uid == resource.data.inviterId
+                        || request.auth.uid == get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.hostId);
+    }
+
+    match /events/{eventId} {
+      allow create: if request.auth != null
+                    && (
+                      (request.auth.uid == request.resource.data.hostId && request.auth.uid in request.resource.data.participantIds)
+                      || (request.resource.data.kind == 'official' && request.resource.data.hostId == 'vinea-official')
+                    );
+
+      allow get, list: if request.auth != null;
+
+      allow update: if request.auth != null
+                    && (
+                      request.auth.uid == resource.data.hostId
+                      || (
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+                        && request.auth.uid in resource.data.participantIds
+                        && !(request.auth.uid in request.resource.data.participantIds)
+                      )
+                      || (
+                        resource.data.kind == 'official'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+                      )
+                      || (
+                        request.auth.uid in resource.data.participantIds
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageAt', 'lastMessageText', 'lastMessageSenderId', 'readAt'])
+                      )
+                    );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if request.auth != null
+                    && request.auth.uid in get(/databases/$(database)/documents/events/$(eventId)).data.participantIds;
+
+        allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.senderId
+                    && request.auth.uid in get(/databases/$(database)/documents/events/$(eventId)).data.participantIds;
+      }
+    }
+
+    match /eventApplications/{applicationId} {
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.userId
+                    && request.resource.data.status == 'pending'
+                    && request.resource.data.hostId == get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.hostId;
+
+      allow read: if request.auth != null
+                    && (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.hostId);
+
+      allow update: if request.auth != null
+                    && request.auth.uid == resource.data.hostId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt']);
+
+      allow delete: if request.auth != null
+                    && request.auth.uid == resource.data.userId;
+    }
   }
 }

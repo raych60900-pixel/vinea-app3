@@ -1,9 +1,26 @@
-import React, { useMemo, useState } from "react";
-import { OPEN_CHATS, SAMPLE_USERS, WINE_EVENTS } from "../data/constants";
-import { Button, Icon, Modal } from "./ui/index.js";
+import React, { useEffect, useMemo, useState } from "react";
+import { db } from "../firebase";
+import { collection, query, where, onSnapshot, doc, getDoc } from "firebase/firestore";
+import { Button, Icon, Modal, Chip, SearchField, Card } from "./ui/index.js";
 import { SectionTitle } from "./ui";
+import { EditableChips } from "./post/EditableChips.jsx";
+import { GROUP_THEME_TAGS, OFFICIAL_COMMUNITIES } from "../data/constants.js";
+import { groupMatchScore } from "../utils/matching.js";
+import {
+  GROUP_MEMBER_LIMIT_OPTIONS,
+  createGroup,
+  ensureOfficialCommunities,
+  joinOfficialGroup,
+  requestToJoinGroup,
+  cancelJoinRequest,
+  respondToGroupInvite,
+} from "../services/groups.js";
+import EventsPanel from "./events/EventsPanel.jsx";
 
 const inputClass = "mt-1.5 w-full rounded-control border border-line bg-surface px-3.5 py-3 text-[13px] text-ink outline-none placeholder:text-ink-muted/65 focus:border-bordeaux";
+const normalize = (value) => String(value || "").normalize("NFKC").toLowerCase().trim();
+const KIND_LABEL = { invite: "招待制グループ", request: "参加申請制グループ", official: "公式・誰でも参加可" };
+const QUICK_THEMES = ["初心者歓迎", "ナチュール", "ワインバー巡り", "産地研究", "泡好き", "1万円以下のワイン"];
 
 function Eyebrow({ children, tone = "muted" }) {
   return <p className={`m-0 text-[9px] font-medium uppercase tracking-[.18em] ${tone === "gold" ? "text-champagne" : "text-ink-muted"}`}>{children}</p>;
@@ -13,125 +30,407 @@ function CloseButton({ label, onClick }) {
   return <button type="button" aria-label={label} onClick={onClick} className="tap-target -mr-3 -mt-3 inline-flex items-center justify-center text-ink-muted transition hover:text-bordeaux"><Icon name="close" size={18} /></button>;
 }
 
-function Community({
-  isPremium,
-  isSafetyRestricted,
-  joinedOpenChatIds = [],
-  createdOpenChats = [],
-  hiddenOpenChatIds = [],
-  blockedUserIds = [],
-  followingUserIds = [],
-  followerUserIds = [],
-  onJoin,
-  onCreate,
-  onHide,
-  onBlockUser,
-  onUpgrade,
-  onToast,
-}) {
-  const [query, setQuery] = useState("");
-  const [accessChat, setAccessChat] = useState(null);
-  const [password, setPassword] = useState("");
-  const [accessError, setAccessError] = useState("");
-  const [inviteChat, setInviteChat] = useState(null);
-  const [inviteeId, setInviteeId] = useState("");
-  const [expandedChatId, setExpandedChatId] = useState(null);
+function ThemeChips({ theme = [] }) {
+  if (!theme.length) return null;
+  return (
+    <div className="mb-3 flex flex-wrap gap-1.5">
+      {theme.map((tag) => <span key={tag} className="rounded-pill border border-line bg-canvas px-2.5 py-1 text-[9px] text-ink-muted">#{tag}</span>)}
+    </div>
+  );
+}
+
+function Community({ currentUser, isSafetyRestricted = false, onOpenGroup = () => {}, onOpenEvent = () => {}, onOpenEventForm = () => {}, onToast = () => {} }) {
+  const [communityMode, setCommunityMode] = useState("groups");
+  const [view, setView] = useState("mine");
+  const [publicGroups, setPublicGroups] = useState([]);
+  const [myMemberGroups, setMyMemberGroups] = useState([]);
+  const [invitedGroupProfiles, setInvitedGroupProfiles] = useState({});
+  const [myRequests, setMyRequests] = useState([]);
+  const [myInvites, setMyInvites] = useState([]);
+  const [searchText, setSearchText] = useState("");
+  const [themeFilters, setThemeFilters] = useState([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [createForm, setCreateForm] = useState({ name: "", desc: "", tags: "", access: "knock", password: "" });
+  const [createForm, setCreateForm] = useState({ name: "", description: "", theme: [], kind: "request", memberLimit: "8" });
+  const [applyGroup, setApplyGroup] = useState(null);
+  const [applyMessage, setApplyMessage] = useState("");
 
-  const visibleChats = useMemo(() => {
-    const word = query.trim().toLowerCase();
-    return [...OPEN_CHATS, ...createdOpenChats]
-      .filter((chat) => !hiddenOpenChatIds.includes(chat.id))
-      .filter((chat) => !word || [chat.name, chat.desc, ...chat.tags].some((value) => value.toLowerCase().includes(word)));
-  }, [createdOpenChats, hiddenOpenChatIds, query]);
+  useEffect(() => {
+    ensureOfficialCommunities(OFFICIAL_COMMUNITIES).catch((error) => console.error("公式コミュニティの準備に失敗しました:", error));
+  }, []);
 
-  const recommendedChats = visibleChats.filter((chat) => chat.recommended);
+  useEffect(() => {
+    // official/request は誰でも読めるルールのため、その2種類だけをクエリで安全に絞り込む
+    const q = query(collection(db, "groups"), where("kind", "in", ["official", "request"]));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => setPublicGroups(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      (error) => console.error("グループ一覧の読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, []);
 
-  const tryJoin = (chat) => {
-    if (isSafetyRestricted) return onToast("安全上の制限によりチャットを利用できません");
-    if (chat.type === "personal" && !isPremium) return onToast("個人枠チャットは月額プランで利用できます");
-    if (chat.members >= 10) return onToast("このチャットは定員に達しています");
-    if (chat.type === "official") return onJoin(chat);
-    setAccessError("");
-    setPassword("");
-    setAccessChat(chat);
-  };
+  useEffect(() => {
+    if (!currentUser?.id) { setMyMemberGroups([]); return; }
+    const q = query(collection(db, "groups"), where("memberIds", "array-contains", currentUser.id));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => setMyMemberGroups(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      (error) => console.error("参加中グループの読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, [currentUser?.id]);
 
-  const submitAccess = () => {
-    if (accessChat.access === "password") {
-      if (password !== accessChat.password) return setAccessError("パスワードが違います。");
-      onJoin(accessChat);
-      setAccessChat(null);
-      return;
-    }
-    onToast(`「${accessChat.name}」へKnockを送りました`);
-    setAccessChat(null);
-  };
+  const groups = useMemo(() => {
+    const merged = new Map();
+    publicGroups.forEach((group) => merged.set(group.id, group));
+    myMemberGroups.forEach((group) => merged.set(group.id, group));
+    return [...merged.values()];
+  }, [publicGroups, myMemberGroups]);
 
-  const sendInvite = () => {
-    const invitee = SAMPLE_USERS.find((person) => person.id === inviteeId);
-    if (!invitee) return;
-    onToast(`${invitee.name}さんへ乾杯メッセージで招待を送りました`);
-    setInviteChat(null);
-    setInviteeId("");
-  };
+  useEffect(() => {
+    if (!currentUser?.id) { setMyRequests([]); return; }
+    const q = query(collection(db, "groupJoinRequests"), where("userId", "==", currentUser.id), where("status", "==", "pending"));
+    const unsubscribe = onSnapshot(q, (snapshot) => setMyRequests(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))), (error) => console.error("参加申請の読み込みに失敗しました:", error));
+    return unsubscribe;
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser?.id) { setMyInvites([]); return; }
+    const q = query(collection(db, "groupInvites"), where("inviteeId", "==", currentUser.id), where("status", "==", "pending"));
+    const unsubscribe = onSnapshot(q, (snapshot) => setMyInvites(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))), (error) => console.error("招待の読み込みに失敗しました:", error));
+    return unsubscribe;
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    // 招待制グループは未参加者には一覧配信されないため、招待カードに出す名前・説明は個別取得する
+    const missing = myInvites.filter((invite) => !groups.some((group) => group.id === invite.groupId) && !invitedGroupProfiles[invite.groupId]);
+    if (missing.length === 0) return;
+    missing.forEach((invite) => {
+      getDoc(doc(db, "groups", invite.groupId))
+        .then((snap) => { if (snap.exists()) setInvitedGroupProfiles((current) => ({ ...current, [invite.groupId]: snap.data() })); })
+        .catch((error) => console.error("招待グループの取得に失敗しました:", error));
+    });
+  }, [myInvites, groups, invitedGroupProfiles]);
+
+  const myGroups = useMemo(
+    () => groups.filter((group) => (group.memberIds || []).includes(currentUser?.id)),
+    [groups, currentUser?.id]
+  );
+
+  const officialGroups = useMemo(() => groups.filter((group) => group.kind === "official"), [groups]);
+
+  const searchTerm = normalize(searchText);
+  const discoverGroups = useMemo(() => {
+    const requestedIds = new Set(myRequests.map((request) => request.groupId));
+    return groups
+      .filter((group) => group.kind === "request")
+      .filter((group) => !(group.memberIds || []).includes(currentUser?.id))
+      .filter((group) => !(group.bannedIds || []).includes(currentUser?.id))
+      .filter((group) => !themeFilters.length || themeFilters.some((tag) => (group.theme || []).includes(tag)))
+      .filter((group) => !searchTerm || [group.name, group.description, ...(group.theme || [])].some((value) => normalize(value).includes(searchTerm)))
+      .map((group) => ({ ...group, score: groupMatchScore(currentUser, group), requested: requestedIds.has(group.id) }))
+      .sort((a, b) => b.score - a.score);
+  }, [groups, myRequests, currentUser, searchTerm, themeFilters]);
+
+  const toggleThemeFilter = (tag) => setThemeFilters((current) => current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag]);
 
   const openCreate = () => {
-    if (isSafetyRestricted) return onToast("安全上の制限によりチャットを作成できません");
-    if (!isPremium) return onToast("個人枠チャットの作成には月額プランが必要です");
+    if (isSafetyRestricted) return onToast("安全上の制限によりグループを作成できません");
     setCreateError("");
     setCreateOpen(true);
   };
 
-  const createChat = async (event) => {
-    event.preventDefault();
-    const name = createForm.name.trim();
-    const desc = createForm.desc.trim();
-    const tags = createForm.tags.split(/[、,\s]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).slice(0, 4);
-    if (name.length < 2) return setCreateError("チャット名は2文字以上で入力してください。");
-    if (!desc) return setCreateError("チャットの説明を入力してください。");
-    if (!tags.length) return setCreateError("検索用のタグを1つ以上入力してください。");
-    if (createForm.access === "password" && createForm.password.length < 4) return setCreateError("パスワードは4文字以上で設定してください。");
-    const chat = { id: `custom-${Date.now()}`, name, desc, tags, type: "personal", access: createForm.access, password: createForm.access === "password" ? createForm.password : "", members: 1, recommended: false, participants: [] };
-    if (!(await onCreate(chat))) return setCreateError("チャットを作成できませんでした。");
-    setCreateForm({ name: "", desc: "", tags: "", access: "knock", password: "" });
-    setCreateOpen(false);
+  const handleCreateClick = () => {
+    if (communityMode === "events") {
+      if (isSafetyRestricted) return onToast("安全上の制限によりワイン会を作成できません");
+      return onOpenEventForm();
+    }
+    return openCreate();
   };
 
-  const renderChat = (chat) => {
-    const joined = joinedOpenChatIds.includes(chat.id);
-    const personalLocked = chat.type === "personal" && !isPremium;
-    const full = chat.members >= 10;
-    const canTalk = chat.members >= 3;
-    const expanded = expandedChatId === chat.id;
-    const category = chat.type === "official" ? "公式・無料" : chat.access === "password" ? "個人枠・パスワード" : "個人枠・Knock承認";
+  const submitCreate = async (event) => {
+    event.preventDefault();
+    if (!currentUser) return;
+    const name = createForm.name.trim();
+    const description = createForm.description.trim();
+    if (name.length < 2) return setCreateError("グループ名は2文字以上で入力してください。");
+    if (!description) return setCreateError("紹介文を入力してください。");
+    try {
+      const ref = await createGroup({
+        name,
+        description,
+        theme: createForm.theme,
+        kind: createForm.kind,
+        memberLimit: createForm.memberLimit ? Number(createForm.memberLimit) : null,
+        host: currentUser,
+      });
+      onToast(`「${name}」を作成しました`);
+      setCreateForm({ name: "", description: "", theme: [], kind: "request", memberLimit: "8" });
+      setCreateOpen(false);
+      onOpenGroup(ref.id);
+    } catch (error) {
+      console.error("グループの作成に失敗しました:", error);
+      setCreateError("グループを作成できませんでした。");
+    }
+  };
+
+  const joinOfficial = async (group) => {
+    if (!currentUser) return;
+    if (isSafetyRestricted) return onToast("安全上の制限により参加できません");
+    try {
+      await joinOfficialGroup(group.id, currentUser.id);
+      onToast(`「${group.name}」に参加しました`);
+    } catch (error) {
+      console.error("参加に失敗しました:", error);
+      onToast("参加できませんでした");
+    }
+  };
+
+  const openApply = (group) => {
+    if (isSafetyRestricted) return onToast("安全上の制限により参加を申請できません");
+    setApplyMessage("");
+    setApplyGroup(group);
+  };
+
+  const submitApply = async () => {
+    if (!currentUser || !applyGroup) return;
+    try {
+      await requestToJoinGroup({ group: applyGroup, user: currentUser, message: applyMessage.trim() });
+      onToast(`「${applyGroup.name}」へ参加を申請しました`);
+      setApplyGroup(null);
+    } catch (error) {
+      console.error("参加申請に失敗しました:", error);
+      onToast("申請できませんでした");
+    }
+  };
+
+  const cancelApply = async (request) => {
+    try {
+      await cancelJoinRequest(request.id);
+      onToast("参加申請を取り消しました");
+    } catch (error) {
+      console.error("参加申請の取り消しに失敗しました:", error);
+      onToast("操作できませんでした");
+    }
+  };
+
+  const respondInvite = async (invite, accept) => {
+    if (accept && isSafetyRestricted) return onToast("安全上の制限により参加できません");
+    try {
+      await respondToGroupInvite(invite, accept);
+      onToast(accept ? "グループに参加しました" : "招待を見送りました");
+      if (accept) onOpenGroup(invite.groupId);
+    } catch (error) {
+      console.error("招待への応答に失敗しました:", error);
+      onToast("操作できませんでした");
+    }
+  };
+
+  const renderGroupCard = (group) => {
+    const memberCount = (group.memberIds || []).length;
     return (
-      <article key={chat.id} className={`mb-3 animate-vinea-card rounded-card border border-line bg-surface px-4 py-4 shadow-card transition ${personalLocked ? "opacity-65" : "hover:border-bordeaux/25"}`}>
-        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><Eyebrow tone={chat.type === "official" ? "gold" : "muted"}>{category}</Eyebrow><h3 className="mt-1.5 font-display text-[16px] font-semibold leading-[1.45] tracking-[.02em] text-ink">{chat.name}</h3></div><span className={`mt-0.5 inline-flex shrink-0 items-center gap-1 text-[10px] ${full ? "text-bordeaux" : "text-ink-muted"}`}><Icon name="users" size={14} />{chat.members}/10</span></div>
-        <p className="my-2.5 text-[11px] leading-[1.8] text-ink-muted">{chat.desc}</p>
-        <div className="mb-3 flex flex-wrap gap-1.5">{chat.tags.map((tag) => <span key={tag} className="rounded-pill border border-line bg-canvas px-2.5 py-1 text-[9px] text-ink-muted">#{tag}</span>)}</div>
-        {!canTalk && <p className="mb-3 flex items-center gap-1.5 text-[10px] text-champagne"><Icon name="users" size={13} />3人になると会話を開始できます</p>}
-        <div className="flex gap-2"><Button disabled={joined || full} variant={joined ? "muted" : "secondary"} size="sm" onClick={() => tryJoin(chat)} className="min-w-0 flex-1 text-[11px]">{joined ? <><Icon name="check" size={14} />参加中</> : full ? "満員" : personalLocked ? "プラン加入で参加" : "参加する"}</Button><Button variant="ghost" size="sm" onClick={() => onHide(chat)} className="border border-line px-3 text-[10px] text-ink-muted">非表示</Button></div>
-        {joined && chat.type === "personal" && <div className="mt-2 grid grid-cols-[1fr_auto] gap-2 border-t border-line pt-3"><Button variant="secondary" size="sm" onClick={() => setInviteChat(chat)} className="px-2 text-[10px]"><Icon name="wine" size={15} />乾杯メッセージで招待</Button><Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpandedChatId(expanded ? null : chat.id)} className="border border-line px-3 text-[10px] text-ink-muted">参加者・安全</Button></div>}
-        {expanded && <div className="mt-3 border-t border-line pt-3"><p className="mb-2 text-[9px] leading-[1.6] text-ink-muted">相互フォローの相手だけ名前が表示されます</p>{chat.participants.map((person) => { const mutual = followingUserIds.includes(person.id) && followerUserIds.includes(person.id); const visibleName = mutual ? person.name : "Vinèaメンバー"; const blocked = blockedUserIds.includes(person.id); return <div key={person.id} className="flex min-h-11 items-center justify-between border-b border-line/70 last:border-0"><span className={`text-[11px] ${mutual ? "text-ink" : "text-ink-muted"}`}>{visibleName}</span>{mutual && <button type="button" disabled={blocked} onClick={() => onBlockUser(person)} className="min-h-11 px-2 text-[10px] text-bordeaux transition disabled:text-ink-muted">{blocked ? "ブロック済み" : "ブロック"}</button>}</div>; })}</div>}
-      </article>
+      <button key={group.id} type="button" onClick={() => onOpenGroup(group.id)} className="mb-3 block w-full animate-vinea-card rounded-card border border-line bg-surface px-4 py-4 text-left shadow-card transition hover:border-bordeaux/25">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <Eyebrow tone={group.kind === "official" ? "gold" : "muted"}>{KIND_LABEL[group.kind]}</Eyebrow>
+            <h3 className="mt-1.5 font-display text-[16px] font-semibold leading-[1.45] tracking-[.02em] text-ink">{group.name}</h3>
+          </div>
+          <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-[10px] text-ink-muted"><Icon name="users" size={14} />{group.memberLimit ? `${memberCount}/${group.memberLimit}` : `${memberCount}人`}</span>
+        </div>
+        <p className="my-2.5 text-[11px] leading-[1.8] text-ink-muted">{group.description}</p>
+        <ThemeChips theme={group.theme} />
+      </button>
     );
   };
 
   return (
     <div className="-mx-1 animate-vinea-enter pb-3 text-ink">
-      <SectionTitle jp="集う" sub="少人数で、ワインの余韻を語る場所" />
-      <section aria-labelledby="event-title" className="mb-6"><div className="mb-2.5 flex items-end justify-between border-b border-line pb-2"><Eyebrow tone="gold"><span id="event-title">オフ会・試飲会</span></Eyebrow><span className="font-brand text-[13px] italic text-ink-muted">Wine gatherings</span></div><div className="space-y-2.5">{WINE_EVENTS.map((event) => <article key={event.id} className="relative overflow-hidden rounded-card border border-bordeaux/20 bg-surface px-4 py-4 shadow-card"><span className="absolute inset-y-0 left-0 w-1 bg-bordeaux" /><div className="flex items-center justify-between pl-1 text-[10px]"><span className="font-medium tracking-[.12em] text-bordeaux">{event.kind}</span><time className="text-champagne">{event.date}</time></div><h3 className="mt-2 pl-1 font-display text-[16px] font-semibold tracking-[.02em] text-ink">{event.title}</h3><p className="mt-1.5 flex items-center gap-1.5 pl-1 text-[10px] text-ink-muted"><Icon name="location" size={13} />{event.place}<span className="text-line">/</span>定員{event.capacity}人</p></article>)}</div></section>
-      {isSafetyRestricted && <div role="alert" className="mb-4 rounded-card border border-bordeaux/25 bg-bordeaux/5 px-4 py-3 text-[11px] leading-[1.75] text-bordeaux"><span className="mb-1 flex items-center gap-2 font-medium"><Icon name="error" size={16} />コミュニティ機能を停止中</span>5人以上からブロックされたため無料プランへ切り替わり、メッセージとチャット機能が停止されています。</div>}
-      {!isPremium && !isSafetyRestricted && <div className="mb-4 rounded-card border border-champagne/45 bg-champagne/5 p-4"><p className="mb-3 text-[11px] leading-[1.7] text-ink">公式チャットは無料。個人枠は月額プランで参加できます。</p><Button onClick={onUpgrade} size="sm" className="w-full">月額プランを見る</Button></div>}
-      <section aria-label="チャットを探す" className="mb-5"><div className="mb-2 flex items-center justify-between gap-3"><p className="text-[9px] text-ink-muted">ワード検索（参加者の名前は検索対象外）</p><Button onClick={openCreate} variant="secondary" size="sm" className="shrink-0 px-3 text-[10px]"><Icon name="plus" size={15} />チャットを作る</Button></div><label className="relative block"><span className="sr-only">ワード検索（参加者の名前は検索対象外）</span><Icon name="search" size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" /><input aria-label="ワード検索（参加者の名前は検索対象外）" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="香り・地域・テーマで検索" className="h-12 w-full rounded-control border border-line bg-surface pl-11 pr-4 text-[12px] text-ink outline-none placeholder:text-ink-muted/65 focus:border-bordeaux" /></label></section>
-      {!query && recommendedChats.length > 0 && <section aria-labelledby="recommended-title" className="mb-5"><div className="mb-2.5 flex items-center gap-2 border-b border-line pb-2"><Icon name="star" size={14} className="text-champagne" /><Eyebrow><span id="recommended-title">おすすめチャット</span></Eyebrow></div>{recommendedChats.slice(0, 2).map(renderChat)}</section>}
-      <section aria-labelledby="chat-list-title"><div className="mb-2.5 border-b border-line pb-2"><Eyebrow><span id="chat-list-title">{query ? "検索結果" : "すべてのチャット"}</span></Eyebrow></div>{visibleChats.length ? visibleChats.map(renderChat) : <div className="rounded-card border border-dashed border-line bg-surface px-5 py-8 text-center"><Icon name="search" size={22} className="mx-auto mb-2 text-ink-muted" /><p className="text-[11px] text-ink-muted">該当するチャットはありません</p></div>}</section>
-      <Modal open={Boolean(accessChat)} onClose={() => setAccessChat(null)} labelledBy="access-chat-title">{accessChat && <><div className="flex items-start justify-between gap-3"><div><Eyebrow>{accessChat.access === "password" ? "Invitation only" : "Approval required"}</Eyebrow><h3 id="access-chat-title" className="mt-1.5 font-display text-[18px] font-semibold text-bordeaux">{accessChat.name}</h3></div><CloseButton label="参加画面を閉じる" onClick={() => setAccessChat(null)} /></div>{accessChat.access === "password" ? <><p className="mt-3 text-[11px] leading-[1.8] text-ink-muted">乾杯メッセージで届いたパスワードを入力してください。</p><input aria-label="参加パスワード" type="password" value={password} onChange={(event) => { setPassword(event.target.value); setAccessError(""); }} placeholder="パスワード" className={inputClass} />{accessError && <p role="alert" className="mt-2 text-[10px] text-bordeaux">{accessError}</p>}</> : <p className="mt-3 text-[11px] leading-[1.8] text-ink-muted">参加希望をKnockで送ります。承認されると参加できます。</p>}<Button onClick={submitAccess} className="mt-5 w-full">{accessChat.access === "password" ? "参加する" : "Knockを送る"}</Button></>}</Modal>
-      <Modal open={Boolean(inviteChat)} onClose={() => setInviteChat(null)} labelledBy="invite-chat-title">{inviteChat && <><div className="flex items-start justify-between"><div><Eyebrow tone="gold">Toast invitation</Eyebrow><h3 id="invite-chat-title" className="mt-1.5 font-display text-[18px] font-semibold text-bordeaux">乾杯メッセージで招待</h3></div><CloseButton label="招待画面を閉じる" onClick={() => setInviteChat(null)} /></div><p className="mt-3 text-[11px] leading-[1.8] text-ink-muted">招待情報を乾杯メッセージに添えて送ります。</p><label className="mt-3 block text-[10px] text-ink-muted">招待する相手<select aria-label="招待する相手" value={inviteeId} onChange={(event) => setInviteeId(event.target.value)} className={inputClass}><option value="">相手を選ぶ</option>{SAMPLE_USERS.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><div className="mt-3 rounded-control border border-line bg-canvas p-3 text-[10px] leading-[1.7] text-ink-muted">「{inviteChat.name}」への招待{inviteChat.access === "password" ? `・パスワード: ${inviteChat.password}` : "・Knock承認制"}</div><Button disabled={!inviteeId} onClick={sendInvite} className="mt-5 w-full"><Icon name="wine" size={17} />乾杯メッセージを送る</Button></>}</Modal>
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} labelledBy="create-chat-title" className="max-h-[88%]"><form onSubmit={createChat}><div className="flex items-start justify-between"><div><Eyebrow>Private open chat</Eyebrow><h3 id="create-chat-title" className="mt-1.5 font-display text-[18px] font-semibold text-bordeaux">個人枠チャットを作る</h3></div><CloseButton label="作成画面を閉じる" onClick={() => setCreateOpen(false)} /></div><p className="mt-2 text-[10px] leading-[1.7] text-ink-muted">定員10人。3人集まると会話を開始できます。</p><div className="mt-4 space-y-3.5"><label className="block text-[10px] font-medium text-ink">チャット名<input aria-label="チャット名" value={createForm.name} onChange={(event) => { setCreateForm((current) => ({ ...current, name: event.target.value })); setCreateError(""); }} maxLength={30} placeholder="例：ピノ・ノワールの夜" className={inputClass} /></label><label className="block text-[10px] font-medium text-ink">説明<textarea aria-label="説明" value={createForm.desc} onChange={(event) => { setCreateForm((current) => ({ ...current, desc: event.target.value })); setCreateError(""); }} maxLength={100} rows={3} placeholder="話したいテーマを説明してください" className={`${inputClass} resize-none`} /></label><label className="block text-[10px] font-medium text-ink">検索タグ<input aria-label="検索タグ" value={createForm.tags} onChange={(event) => { setCreateForm((current) => ({ ...current, tags: event.target.value })); setCreateError(""); }} placeholder="例：ピノノワール、ブルゴーニュ" className={inputClass} /><span className="mt-1 block text-[9px] font-normal text-ink-muted">カンマ区切り・4つまで</span></label><label className="block text-[10px] font-medium text-ink">参加方法<select aria-label="参加方法" value={createForm.access} onChange={(event) => { setCreateForm((current) => ({ ...current, access: event.target.value })); setCreateError(""); }} className={inputClass}><option value="knock">Knock承認制</option><option value="password">パスワード制</option></select></label>{createForm.access === "password" && <label className="block text-[10px] font-medium text-ink">招待パスワード<input aria-label="招待パスワード" type="password" value={createForm.password} onChange={(event) => { setCreateForm((current) => ({ ...current, password: event.target.value })); setCreateError(""); }} minLength={4} placeholder="4文字以上" className={inputClass} /></label>}</div>{createError && <p role="alert" className="mt-3 text-[10px] leading-[1.6] text-bordeaux">{createError}</p>}<div className="mt-5 flex gap-2"><Button type="button" variant="ghost" onClick={() => setCreateOpen(false)} className="flex-1 border border-line">キャンセル</Button><Button type="submit" className="flex-[1.4]">作成する</Button></div></form></Modal>
+      <SectionTitle jp="集う" sub="人数ではなく、自分に合うかどうかで選ぶ小さな場所" />
+
+      {isSafetyRestricted && (
+        <div role="alert" className="mb-4 rounded-card border border-bordeaux/25 bg-bordeaux/5 px-4 py-3 text-[11px] leading-[1.75] text-bordeaux">
+          <span className="mb-1 flex items-center gap-2 font-medium"><Icon name="error" size={16} />グループ機能を停止中</span>
+          5人以上からブロックされたため、グループの作成・参加が一時的に制限されています。
+        </div>
+      )}
+
+      <div role="tablist" aria-label="集うモードの切り替え" className="mb-3 flex rounded-pill border border-line bg-surface-muted p-1">
+        <button type="button" role="tab" aria-selected={communityMode === "groups"} onClick={() => setCommunityMode("groups")} className={`flex-1 rounded-pill py-2 text-[11px] font-medium transition ${communityMode === "groups" ? "bg-bordeaux text-surface" : "text-ink-muted"}`}><Icon name="users" size={13} className="mr-1 inline" />グループ</button>
+        <button type="button" role="tab" aria-selected={communityMode === "events"} onClick={() => setCommunityMode("events")} className={`flex-1 rounded-pill py-2 text-[11px] font-medium transition ${communityMode === "events" ? "bg-bordeaux text-surface" : "text-ink-muted"}`}><Icon name="calendar" size={13} className="mr-1 inline" />ワイン会</button>
+      </div>
+
+      <div className="mb-5 flex gap-2">
+        <div role="tablist" aria-label="表示切り替え" className="flex flex-1 rounded-pill border border-line bg-surface-muted p-1">
+          <button type="button" role="tab" aria-selected={view === "mine"} onClick={() => setView("mine")} className={`flex-1 rounded-pill py-2 text-[11px] font-medium transition ${view === "mine" ? "bg-bordeaux text-surface" : "text-ink-muted"}`}>{communityMode === "groups" ? "マイグループ" : "マイワイン会"}</button>
+          <button type="button" role="tab" aria-selected={view === "discover"} onClick={() => setView("discover")} className={`flex-1 rounded-pill py-2 text-[11px] font-medium transition ${view === "discover" ? "bg-bordeaux text-surface" : "text-ink-muted"}`}>見つける</button>
+        </div>
+        <Button onClick={handleCreateClick} variant="secondary" size="sm" className="shrink-0 px-3 text-[10px]"><Icon name="plus" size={15} />作る</Button>
+      </div>
+
+      {communityMode === "events" && (
+        <EventsPanel currentUser={currentUser} view={view} onOpenEvent={onOpenEvent} onToast={onToast} />
+      )}
+
+      {communityMode === "groups" && view === "mine" && (
+        <>
+          {myInvites.length > 0 && (
+            <section aria-labelledby="invite-title" className="mb-5">
+              <div className="mb-2.5 flex items-center gap-2 border-b border-line pb-2"><Icon name="mail" size={14} className="text-champagne" /><Eyebrow tone="gold"><span id="invite-title">招待されています</span></Eyebrow></div>
+              {myInvites.map((invite) => {
+                const group = groups.find((item) => item.id === invite.groupId) || invitedGroupProfiles[invite.groupId];
+                return (
+                  <Card key={invite.id} className="mb-2.5 p-3.5">
+                    <p className="font-display text-[13px] font-semibold text-ink">{group?.name || "グループ"}</p>
+                    {group?.description && <p className="mt-1 text-[10.5px] leading-[1.7] text-ink-muted">{group.description}</p>}
+                    <div className="mt-3 flex gap-2">
+                      <Button size="sm" className="flex-1" onClick={() => respondInvite(invite, true)}>参加する</Button>
+                      <Button size="sm" variant="secondary" className="flex-1" onClick={() => respondInvite(invite, false)}>見送る</Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </section>
+          )}
+
+          {myRequests.length > 0 && (
+            <section aria-labelledby="pending-title" className="mb-5">
+              <div className="mb-2.5 border-b border-line pb-2"><Eyebrow><span id="pending-title">申請中のグループ</span></Eyebrow></div>
+              {myRequests.map((request) => {
+                const group = groups.find((item) => item.id === request.groupId);
+                return (
+                  <div key={request.id} className="mb-2 flex items-center justify-between rounded-control border border-line bg-surface px-3.5 py-3">
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-ink">{group?.name || "グループ"}</span>
+                    <button type="button" onClick={() => cancelApply(request)} className="shrink-0 text-[9px] text-bordeaux">取り消す</button>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          <section aria-labelledby="my-groups-title">
+            <div className="mb-2.5 border-b border-line pb-2"><Eyebrow><span id="my-groups-title">参加中のグループ</span></Eyebrow></div>
+            {myGroups.length ? myGroups.map(renderGroupCard) : (
+              <div className="rounded-card border border-dashed border-line bg-surface px-5 py-8 text-center">
+                <Icon name="users" size={22} className="mx-auto mb-2 text-ink-muted" />
+                <p className="text-[11px] text-ink-muted">まだ参加しているグループはありません</p>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {communityMode === "groups" && view === "discover" && (
+        <>
+          <section aria-label="グループを探す" className="mb-5">
+            <SearchField value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="テーマ・雰囲気で検索" className="mb-3" />
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_THEMES.map((tag) => <Chip key={tag} active={themeFilters.includes(tag)} onClick={() => toggleThemeFilter(tag)}>{tag}</Chip>)}
+            </div>
+          </section>
+
+          <section aria-labelledby="official-title" className="mb-6">
+            <div className="mb-2.5 flex items-center gap-2 border-b border-line pb-2"><Icon name="star" size={14} className="text-champagne" /><Eyebrow tone="gold"><span id="official-title">公式コミュニティ</span></Eyebrow></div>
+            <p className="mb-3 text-[10px] leading-[1.7] text-ink-muted">登録したばかりの人や初心者のための入口です。まずはここから馴染んでみてください。</p>
+            {officialGroups.map((group) => {
+              const joined = (group.memberIds || []).includes(currentUser?.id);
+              return (
+                <article key={group.id} className="mb-3 rounded-card border border-champagne/30 bg-surface px-4 py-4 shadow-card">
+                  <h3 className="font-display text-[15px] font-semibold text-ink">{group.name}</h3>
+                  <p className="my-2 text-[11px] leading-[1.8] text-ink-muted">{group.description}</p>
+                  <ThemeChips theme={group.theme} />
+                  <Button variant={joined ? "muted" : "secondary"} size="sm" onClick={() => joined ? onOpenGroup(group.id) : joinOfficial(group)} className="w-full text-[11px]">
+                    {joined ? <><Icon name="check" size={14} />参加中・開く</> : "参加する"}
+                  </Button>
+                </article>
+              );
+            })}
+          </section>
+
+          <section aria-labelledby="discover-title">
+            <div className="mb-2.5 border-b border-line pb-2"><Eyebrow><span id="discover-title">{searchText || themeFilters.length ? "検索結果" : "あなたに合いそうなグループ"}</span></Eyebrow></div>
+            {discoverGroups.length === 0 && (
+              <div className="rounded-card border border-dashed border-line bg-surface px-5 py-8 text-center">
+                <Icon name="search" size={22} className="mx-auto mb-2 text-ink-muted" />
+                <p className="text-[11px] text-ink-muted">該当するグループはありません</p>
+              </div>
+            )}
+            {discoverGroups.map((group) => {
+              const memberCount = (group.memberIds || []).length;
+              const full = Boolean(group.memberLimit) && memberCount >= group.memberLimit;
+              return (
+                <article key={group.id} className="mb-3 rounded-card border border-line bg-surface px-4 py-4 shadow-card">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Eyebrow>参加申請制グループ</Eyebrow>
+                      <h3 className="mt-1.5 font-display text-[15px] font-semibold text-ink">{group.name}</h3>
+                    </div>
+                    <span className="shrink-0 rounded-pill border border-champagne/40 bg-champagne/10 px-2.5 py-1 text-[9px] font-medium text-bordeaux">相性 {group.score}%</span>
+                  </div>
+                  <p className="my-2.5 text-[11px] leading-[1.8] text-ink-muted">{group.description}</p>
+                  <ThemeChips theme={group.theme} />
+                  <p className="mb-3 text-[9px] text-ink-muted">{group.memberLimit ? `定員${group.memberLimit}人（${memberCount}人参加中）` : `${memberCount}人参加中`}</p>
+                  <Button disabled={group.requested || full} variant={group.requested ? "muted" : "secondary"} size="sm" onClick={() => openApply(group)} className="w-full text-[11px]">
+                    {group.requested ? "承認待ち" : full ? "満員" : "参加を申請する"}
+                  </Button>
+                </article>
+              );
+            })}
+          </section>
+        </>
+      )}
+
+      <Modal open={Boolean(applyGroup)} onClose={() => setApplyGroup(null)} labelledBy="apply-group-title">
+        {applyGroup && (
+          <>
+            <div className="flex items-start justify-between gap-3">
+              <div><Eyebrow>Join request</Eyebrow><h3 id="apply-group-title" className="mt-1.5 font-display text-[18px] font-semibold text-bordeaux">{applyGroup.name}</h3></div>
+              <CloseButton label="参加申請を閉じる" onClick={() => setApplyGroup(null)} />
+            </div>
+            <p className="mt-3 text-[11px] leading-[1.8] text-ink-muted">ホストの承認後に参加できます。ひとこと添えると伝わりやすくなります。</p>
+            <textarea value={applyMessage} onChange={(event) => setApplyMessage(event.target.value)} maxLength={140} rows={3} placeholder="自己紹介やきっかけ（任意）" className={`${inputClass} resize-none`} />
+            <Button onClick={submitApply} className="mt-5 w-full">申請を送る</Button>
+          </>
+        )}
+      </Modal>
+
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} labelledBy="create-group-title" className="max-h-[88%]">
+        <form onSubmit={submitCreate}>
+          <div className="flex items-start justify-between">
+            <div><Eyebrow>New group</Eyebrow><h3 id="create-group-title" className="mt-1.5 font-display text-[18px] font-semibold text-bordeaux">グループを作る</h3></div>
+            <CloseButton label="作成画面を閉じる" onClick={() => setCreateOpen(false)} />
+          </div>
+          <div className="mt-4 space-y-3.5">
+            <label className="block text-[10px] font-medium text-ink">参加方式
+              <select value={createForm.kind} onChange={(event) => { setCreateForm((current) => ({ ...current, kind: event.target.value })); setCreateError(""); }} className={inputClass}>
+                <option value="request">参加申請制（テーマで新しい出会いを作る）</option>
+                <option value="invite">招待制（既存のつながりを深める）</option>
+              </select>
+            </label>
+            <label className="block text-[10px] font-medium text-ink">グループ名
+              <input value={createForm.name} onChange={(event) => { setCreateForm((current) => ({ ...current, name: event.target.value })); setCreateError(""); }} maxLength={30} placeholder="例：ブルゴーニュ研究会" className={inputClass} />
+            </label>
+            <label className="block text-[10px] font-medium text-ink">紹介文
+              <textarea value={createForm.description} onChange={(event) => { setCreateForm((current) => ({ ...current, description: event.target.value })); setCreateError(""); }} maxLength={140} rows={3} placeholder="どんな雰囲気か、何を話したいかを書きましょう" className={`${inputClass} resize-none`} />
+            </label>
+            <div className="block text-[10px] font-medium text-ink">テーマ
+              <div className="mt-1.5"><EditableChips label="テーマ" values={createForm.theme} onChange={(values) => setCreateForm((current) => ({ ...current, theme: values }))} suggestions={GROUP_THEME_TAGS} limit={5} /></div>
+            </div>
+            <label className="block text-[10px] font-medium text-ink">人数上限
+              <select value={createForm.memberLimit} onChange={(event) => setCreateForm((current) => ({ ...current, memberLimit: event.target.value }))} className={inputClass}>
+                <option value="">上限なし</option>
+                {GROUP_MEMBER_LIMIT_OPTIONS.map((limit) => <option key={limit} value={limit}>{limit}人</option>)}
+              </select>
+              <span className="mt-1 block text-[9px] font-normal text-ink-muted">会話が成立するサイズを推奨します</span>
+            </label>
+          </div>
+          {createError && <p role="alert" className="mt-3 text-[10px] leading-[1.6] text-bordeaux">{createError}</p>}
+          <div className="mt-5 flex gap-2">
+            <Button type="button" variant="ghost" onClick={() => setCreateOpen(false)} className="flex-1 border border-line">キャンセル</Button>
+            <Button type="submit" className="flex-[1.4]">作成する</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -27,6 +27,10 @@ import PostDetail from "./components/PostDetail";
 import UserProfile from "./components/UserProfile";
 import Inbox from "./components/MessageList";
 import Chat from "./components/Chat";
+import GroupChat from "./components/GroupChat";
+import EventDetail from "./components/events/EventDetail.jsx";
+import EventChat from "./components/events/EventChat.jsx";
+import EventForm from "./components/events/EventForm.jsx";
 import Auth, { ensureStoredAccount, updateStoredCredentials, updateStoredNotifications, updateStoredProfile, updateStoredProfileDetails } from "./components/Auth";
 import { AppFrame, BottomNavigation, PageScrollArea, SafeAreaHeader } from "./components/layout";
 import { Toast } from "./components/ui/index.js";
@@ -101,6 +105,7 @@ export default function VineaApp() {
   const [firestorePosts, setFirestorePosts] = useState([]);
   const [overlay, setOverlay] = useState(null);
   const [overlayHistory, setOverlayHistory] = useState([]);
+  const [eventFormRequest, setEventFormRequest] = useState(null);
   const vineaData = useVineaData(user?.id);
   const isSafetyRestricted = (user?.blockedByCount || 0) >= 5;
   const hasScreenHeader = tab === "home" || tab === "discover" || tab === "post";
@@ -236,6 +241,10 @@ export default function VineaApp() {
   const onOpenProfile = (userId) => pushOverlay({ type: "profile", userId });
   const onOpenInbox = () => pushOverlay({ type: "inbox" });
   const onOpenChat = (chatId) => pushOverlay({ type: "chat", chatId });
+  const onOpenGroup = (groupId) => pushOverlay({ type: "groupChat", groupId });
+  const onOpenEvent = (eventId) => pushOverlay({ type: "event", eventId });
+  const onOpenEventChat = (eventId) => pushOverlay({ type: "eventChat", eventId });
+  const openEventForm = (sourceGroup = null) => setEventFormRequest({ sourceGroup });
 
   const handleDrink = (item) => {
     setDrinkDraft({
@@ -384,6 +393,36 @@ export default function VineaApp() {
               onBack={popOverlay}
               onOpenProfile={onOpenProfile}
               onOpenPost={onOpenPost}
+              onOpenGroup={onOpenGroup}
+              onToast={showToast}
+            />
+          )}
+          {overlay?.type === "groupChat" && (
+            <GroupChat
+              groupId={overlay.groupId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenProfile={onOpenProfile}
+              onCreateEvent={(group) => openEventForm(group)}
+              onToast={showToast}
+            />
+          )}
+          {overlay?.type === "event" && (
+            <EventDetail
+              eventId={overlay.eventId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenProfile={onOpenProfile}
+              onOpenEventChat={onOpenEventChat}
+              onToast={showToast}
+            />
+          )}
+          {overlay?.type === "eventChat" && (
+            <EventChat
+              eventId={overlay.eventId}
+              currentUser={user}
+              onBack={popOverlay}
+              onOpenProfile={onOpenProfile}
               onToast={showToast}
             />
           )}
@@ -436,44 +475,11 @@ export default function VineaApp() {
           )}
 
           {!overlay && tab === "community" && <Community
-            isPremium={isPremium && !isSafetyRestricted}
+            currentUser={user}
             isSafetyRestricted={isSafetyRestricted}
-            joinedOpenChatIds={user?.joinedOpenChatIds || []}
-            createdOpenChats={user?.createdOpenChats || []}
-            hiddenOpenChatIds={user?.hiddenOpenChatIds || []}
-            blockedUserIds={user?.blockedUserIds || []}
-            followingUserIds={user?.followingUserIds || []}
-            followerUserIds={user?.followerUserIds || []}
-            onJoin={async (chat) => {
-              if (!user) return;
-              const joinedOpenChatIds = [...new Set([...(user.joinedOpenChatIds || []), chat.id])];
-              if (await updateAccountFields({ joinedOpenChatIds })) {
-                showToast(`「${chat.name}」に参加しました`);
-              }
-            }}
-            onHide={async (chat) => {
-              if (!user) return;
-              const hiddenOpenChatIds = [...new Set([...(user.hiddenOpenChatIds || []), chat.id])];
-              if (await updateAccountFields({ hiddenOpenChatIds })) {
-                showToast(`「${chat.name}」を非表示にしました`);
-              }
-            }}
-            onCreate={async (chat) => {
-              if (!user) return false;
-              const createdOpenChats = [...(user.createdOpenChats || []), chat];
-              const joinedOpenChatIds = [...new Set([...(user.joinedOpenChatIds || []), chat.id])];
-              const ok = await updateAccountFields({ createdOpenChats, joinedOpenChatIds });
-              if (ok) showToast(`「${chat.name}」を作成しました`);
-              return ok;
-            }}
-            onBlockUser={async (person) => {
-              if (!user) return;
-              const blockedUserIds = [...new Set([...(user.blockedUserIds || []), person.id])];
-              if (await updateAccountFields({ blockedUserIds })) {
-                showToast(`${person.name}さんをブロックしました`);
-              }
-            }}
-            onUpgrade={() => { setIsPremium(true); showToast("月額プランに加入しました ✨"); }}
+            onOpenGroup={onOpenGroup}
+            onOpenEvent={onOpenEvent}
+            onOpenEventForm={() => openEventForm(null)}
             onToast={showToast}
           />}
           {!overlay && tab === "profile" && <Profile records={records} cellarItems={cellarItems} isPremium={isPremium && !isSafetyRestricted} user={user}
@@ -545,6 +551,15 @@ export default function VineaApp() {
 
         <Toast>{toast}</Toast>
         <BottomNavigation items={tabs} activeId={tab} onChange={changeTab} />
+
+        <EventForm
+          open={Boolean(eventFormRequest)}
+          sourceGroup={eventFormRequest?.sourceGroup || null}
+          currentUser={user}
+          onClose={() => setEventFormRequest(null)}
+          onCreated={(eventId) => { setEventFormRequest(null); onOpenEvent(eventId); }}
+          onToast={showToast}
+        />
       </>}
     </AppFrame>
   );

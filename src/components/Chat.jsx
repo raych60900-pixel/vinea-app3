@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../firebase";
 import { doc, getDoc, onSnapshot, collection, query, orderBy } from "firebase/firestore";
 import { Button, Icon, Sheet, StatePanel } from "./ui/index.js";
 import { sendChatMessage, markChatRead, blockUser, reportContent } from "../services/social.js";
+import { createGroupFromChat, inviteToGroup, GROUP_MEMBER_LIMIT_OPTIONS } from "../services/groups.js";
 
 const REPORT_REASONS = ["スパム・迷惑行為", "誹謗中傷・嫌がらせ", "不適切な内容", "その他"];
+const normalize = (value) => String(value || "").normalize("NFKC").toLowerCase().trim();
 
 function Avatar({ image, name, size = 36 }) {
   return (
@@ -23,7 +25,7 @@ function formatTime(value) {
   return date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
 }
 
-export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpenPost, onToast = () => {} }) {
+export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpenPost, onOpenGroup = () => {}, onToast = () => {} }) {
   const [chat, setChat] = useState(null);
   const [loadingChat, setLoadingChat] = useState(true);
   const [otherProfile, setOtherProfile] = useState(null);
@@ -32,6 +34,13 @@ export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpe
   const [sending, setSending] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false);
+  const [groupCandidates, setGroupCandidates] = useState([]);
+  const [groupQuery, setGroupQuery] = useState("");
+  const [selectedInviteeIds, setSelectedInviteeIds] = useState([]);
+  const [groupName, setGroupName] = useState("");
+  const [groupLimit, setGroupLimit] = useState("8");
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const bottomRef = useRef(null);
 
   const otherId = chat?.participantIds?.find((id) => id !== currentUser?.id);
@@ -77,6 +86,16 @@ export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpe
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length]);
 
+  useEffect(() => {
+    if (!groupSheetOpen) return;
+    const unsubscribe = onSnapshot(
+      collection(db, "users"),
+      (snapshot) => setGroupCandidates(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+      (error) => console.error("ユーザー一覧の読み込みに失敗しました:", error)
+    );
+    return unsubscribe;
+  }, [groupSheetOpen]);
+
   const submit = async (event) => {
     event.preventDefault();
     const value = text.trim();
@@ -120,6 +139,54 @@ export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpe
     }
   };
 
+  const otherName = otherProfile?.displayName || otherProfile?.username || "名前未設定";
+
+  const openGroupSheet = () => {
+    setMenuOpen(false);
+    setSelectedInviteeIds([]);
+    setGroupQuery("");
+    setGroupName(`${otherName}たちのグループ`);
+    setGroupLimit("8");
+    setGroupSheetOpen(true);
+  };
+
+  const toggleInvitee = (id) => setSelectedInviteeIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+
+  const submitCreateGroup = async () => {
+    if (!currentUser || !chat || creatingGroup) return;
+    const name = groupName.trim();
+    if (!name) return onToast("グループ名を入力してください");
+    if (selectedInviteeIds.length === 0) return onToast("招待する相手を選んでください");
+    setCreatingGroup(true);
+    try {
+      const ref = await createGroupFromChat({
+        chat,
+        currentUser,
+        name,
+        description: "",
+        memberLimit: groupLimit ? Number(groupLimit) : null,
+      });
+      const invitees = groupCandidates.filter((person) => selectedInviteeIds.includes(person.id));
+      await Promise.all(invitees.map((invitee) => inviteToGroup({ group: { id: ref.id }, inviter: currentUser, invitee })));
+      onToast(`「${name}」を作成し、招待を送りました`);
+      setGroupSheetOpen(false);
+      onOpenGroup(ref.id);
+    } catch (error) {
+      console.error("グループの作成に失敗しました:", error);
+      onToast("グループを作成できませんでした");
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const groupSearchTerm = normalize(groupQuery);
+  const invitableCandidates = useMemo(
+    () => groupCandidates
+      .filter((person) => person.id !== currentUser?.id && person.id !== otherId)
+      .filter((person) => !groupSearchTerm || [person.displayName, person.username].some((value) => normalize(value).includes(groupSearchTerm))),
+    [groupCandidates, currentUser?.id, otherId, groupSearchTerm]
+  );
+
   if (loadingChat) {
     return (
       <div className="-mx-4 -mt-5 flex min-h-full items-center justify-center bg-canvas">
@@ -140,8 +207,6 @@ export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpe
       </div>
     );
   }
-
-  const otherName = otherProfile?.displayName || otherProfile?.username || "名前未設定";
 
   return (
     <div className="-mx-4 -mt-5 flex min-h-full flex-col bg-canvas">
@@ -199,9 +264,43 @@ export default function Chat({ chatId, currentUser, onBack, onOpenProfile, onOpe
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} labelledBy="chat-menu-title">
         <h2 id="chat-menu-title" className="font-display text-lg font-semibold text-bordeaux">その他の操作</h2>
         <div className="mt-4 space-y-2">
+          <Button variant="secondary" className="w-full" onClick={openGroupSheet}><Icon name="users" size={16} />グループを作る</Button>
           <Button variant="secondary" className="w-full" onClick={() => setReportOpen(true)}>{otherName}さんを報告する</Button>
           <Button variant="danger" className="w-full" onClick={handleBlock}>{otherName}さんをブロックする</Button>
         </div>
+      </Sheet>
+
+      <Sheet open={groupSheetOpen} onClose={() => setGroupSheetOpen(false)} labelledBy="chat-group-title" className="max-h-[88%]">
+        <h2 id="chat-group-title" className="font-display text-lg font-semibold text-bordeaux">グループを作る</h2>
+        <p className="mt-1 text-[10px] leading-[1.7] text-ink-muted">{otherName}さんとの会話に、他の人を招待して小さなグループを作れます。</p>
+        <label className="mt-4 block text-[10px] font-medium text-ink">グループ名
+          <input value={groupName} onChange={(event) => setGroupName(event.target.value)} maxLength={30} className="mt-1.5 w-full rounded-control border border-line bg-surface px-3.5 py-3 text-[13px] text-ink outline-none placeholder:text-ink-muted/65 focus:border-bordeaux" />
+        </label>
+        <label className="mt-3 block text-[10px] font-medium text-ink">人数上限
+          <select value={groupLimit} onChange={(event) => setGroupLimit(event.target.value)} className="mt-1.5 w-full rounded-control border border-line bg-surface px-3.5 py-3 text-[13px] text-ink outline-none focus:border-bordeaux">
+            <option value="">上限なし</option>
+            {GROUP_MEMBER_LIMIT_OPTIONS.map((limit) => <option key={limit} value={limit}>{limit}人</option>)}
+          </select>
+        </label>
+        <label className="relative mt-4 block">
+          <span className="sr-only">招待する相手を検索</span>
+          <Icon name="search" size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+          <input aria-label="招待する相手を検索" value={groupQuery} onChange={(event) => setGroupQuery(event.target.value)} placeholder="名前で検索" className="h-11 w-full rounded-control border border-line bg-surface pl-11 pr-4 text-[12px] text-ink outline-none placeholder:text-ink-muted/65 focus:border-bordeaux" />
+        </label>
+        <div className="mt-3 max-h-52 space-y-1.5 overflow-y-auto">
+          {invitableCandidates.length === 0 && <p className="py-6 text-center text-[10px] text-ink-muted">招待できる相手が見つかりません</p>}
+          {invitableCandidates.map((person) => {
+            const selected = selectedInviteeIds.includes(person.id);
+            return (
+              <button key={person.id} type="button" onClick={() => toggleInvitee(person.id)} className={`flex w-full items-center gap-3 rounded-control border px-3 py-2.5 text-left transition ${selected ? "border-bordeaux/55 bg-bordeaux/5" : "border-line bg-surface"}`}>
+                <Avatar image={person.profileImage} name={person.displayName || person.username} size={30} />
+                <span className="min-w-0 flex-1 truncate font-ui text-[12px] text-ink">{person.displayName || person.username}</span>
+                {selected && <Icon name="check" size={16} className="shrink-0 text-bordeaux" />}
+              </button>
+            );
+          })}
+        </div>
+        <Button onClick={submitCreateGroup} disabled={creatingGroup || selectedInviteeIds.length === 0} className="mt-5 w-full">{creatingGroup ? "作成しています…" : "招待してグループを作る"}</Button>
       </Sheet>
 
       <Sheet open={reportOpen} onClose={() => setReportOpen(false)} labelledBy="report-chat-title">

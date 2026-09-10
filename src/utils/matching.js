@@ -20,6 +20,42 @@ export function matchScore(me, other) {
   return Math.min(98, Math.round(weighted * 100) || 12);
 }
 
+/**
+ * ユーザーとグループの相性スコア(0-100)。人気度ではなく、テーマとの重なりから算出する。
+ */
+export function groupMatchScore(me, group) {
+  const theme = group?.theme || [];
+  if (!theme.length) return 32;
+  const myTags = [
+    ...(me?.favoriteVarietals || []),
+    ...(me?.favoriteRegions || []),
+    ...(me?.favoriteTypes || []),
+    ...(me?.aroma || []),
+    ...(me?.enjoymentStyles || []),
+  ];
+  const overlap = theme.filter((tag) => myTags.includes(tag)).length;
+  const score = Math.round((overlap / theme.length) * 100);
+  return Math.max(18, Math.min(96, score || 18));
+}
+
+/**
+ * ユーザーとワイン会の相性スコア(0-100)。参加者数ではなく、テーマとの重なりから算出する。
+ */
+export function eventMatchScore(me, event) {
+  const theme = event?.theme || [];
+  if (!theme.length) return 32;
+  const myTags = [
+    ...(me?.favoriteVarietals || []),
+    ...(me?.favoriteRegions || []),
+    ...(me?.favoriteTypes || []),
+    ...(me?.aroma || []),
+    ...(me?.enjoymentStyles || []),
+  ];
+  const overlap = theme.filter((tag) => myTags.includes(tag)).length;
+  const score = Math.round((overlap / theme.length) * 100);
+  return Math.max(18, Math.min(96, score || 18));
+}
+
 export function isBlockedRelationship(me, otherUserId) {
   if (!me || !otherUserId) return false;
   const blocked = me.blockedUserIds || [];

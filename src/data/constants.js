@@ -109,6 +109,82 @@ export const COMMUNITIES = [
   { id: 4, name: "はじまりの一杯", members: 890, desc: "入門者のための質問箱。恥ずかしい質問ほど歓迎されます。", premium: false },
 ];
 
+export const GROUP_THEME_TAGS = [
+  ...FAVORITE_VARIETALS,
+  ...FAVORITE_REGIONS,
+  "ナチュール", "初心者歓迎", "ワインバー巡り", "産地研究", "1万円以下のワイン", "泡好き",
+];
+
+export const OFFICIAL_COMMUNITIES = [
+  {
+    id: "official-welcome",
+    name: "Vinèaへようこそ",
+    description: "はじめての方の受け皿です。自己紹介や、使い方の疑問をどうぞ。",
+    theme: ["初心者歓迎"],
+  },
+  {
+    id: "official-beginner-lounge",
+    name: "ワイン初心者ラウンジ",
+    description: "品種や選び方など、最初の疑問を気軽に話せる場所。",
+    theme: ["初心者歓迎"],
+  },
+  {
+    id: "official-first-tasting",
+    name: "はじめてのワイン会",
+    description: "オフラインのワイン会に興味が出てきたら、まずはここから。",
+    theme: ["初心者歓迎", "ワインバー巡り"],
+  },
+  {
+    id: "official-monthly-theme",
+    name: "今月のテーマワイン",
+    description: "運営が選ぶ一本をきっかけに、感想を持ち寄る月替わりの場。",
+    theme: ["産地研究"],
+  },
+];
+
+export const EVENT_PAYMENT_OPTIONS = [
+  { value: "free", label: "無料" },
+  { value: "onsite", label: "現地払い" },
+  { value: "external", label: "主催者側で外部決済" },
+];
+
+export const EVENT_AREA_SUGGESTIONS = [
+  "東京", "大阪", "京都", "名古屋", "福岡", "札幌", "神戸", "横浜", "オンライン",
+];
+
+export const OFFICIAL_EVENTS = [
+  {
+    id: "official-event-beginner-tasting",
+    title: "公式・はじめてのワイン会",
+    description: "初心者ラウンジから生まれた公式テイスティング会。緊張しなくて大丈夫、まずは顔合わせから始めましょう。",
+    area: "東京",
+    venue: "追ってご案内します（会場未定）",
+    capacity: 12,
+    requirements: "ワイン初心者・経験不問",
+    byoRules: "持ち込み不要（当日ワインを用意します）",
+    budget: "4,000円前後",
+    paymentMethod: "onsite",
+    paymentNote: "",
+    theme: ["初心者歓迎"],
+    offsetDays: 14,
+  },
+  {
+    id: "official-event-monthly-theme",
+    title: "公式・今月のテーマワイン会",
+    description: "運営が選ぶ一本を囲んで感想を語り合う月例会。オンラインなので気軽に参加できます。",
+    area: "オンライン",
+    venue: "オンライン開催（参加者にZoomリンクを共有します）",
+    capacity: 20,
+    requirements: "特になし",
+    byoRules: "各自お好きな一杯をご用意ください",
+    budget: "参加無料",
+    paymentMethod: "free",
+    paymentNote: "",
+    theme: ["産地研究"],
+    offsetDays: 21,
+  },
+];
+
 export const WINE_EVENTS = [
   { id: "event-1", kind: "試飲会", date: "7月19日", title: "自然派ワインの会・夏の白", place: "神戸・元町", capacity: 16 },
   { id: "event-2", kind: "オフ会", date: "7月27日", title: "一冊と一本を持ち寄る夜", place: "東京・清澄白河", capacity: 12 },

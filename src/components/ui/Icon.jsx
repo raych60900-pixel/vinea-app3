@@ -25,6 +25,7 @@ const paths = {
   trash: <><path d="M4.5 7h15" /><path d="M9.5 7V4.8c0-.44.36-.8.8-.8h3.4c.44 0 .8.36.8.8V7" /><path d="M6.5 7l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12" /><path d="M10 11v6M14 11v6" /></>,
   edit: <><path d="M4 20h4.2L18.8 9.4a1.7 1.7 0 0 0 0-2.4l-1.8-1.8a1.7 1.7 0 0 0-2.4 0L4 15.8V20Z" /><path d="M13 6.5 17.5 11" /></>,
   mail: <><rect x="3.5" y="5.5" width="17" height="13" rx="2" /><path d="m4.5 7 7.5 6 7.5-6" /></>,
+  calendar: <><rect x="3.5" y="5" width="17" height="16" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><circle cx="8.2" cy="14.2" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="14.2" r="1" fill="currentColor" stroke="none" /><circle cx="15.8" cy="14.2" r="1" fill="currentColor" stroke="none" /></>,
 };
 
 export function Icon({ name, size = 24, className, title, strokeWidth = 1.6, filled = false, ...props }) {
