@@ -1,4 +1,3 @@
-import { INITIAL_RECORDS } from "../data/constants.js";
 import { createCellarItem, createRecord, createWine, legacyRecordsToCanonical } from "../data/models.js";
 import { selectAccountPolicy, selectTasteProfile } from "../data/selectors.js";
 
@@ -84,7 +83,7 @@ export function createVineaStorage(storage = globalThis.localStorage) {
     };
   };
 
-  const readUserData = (userId, { migrate = true, legacyRecords = INITIAL_RECORDS } = {}) => {
+  const readUserData = (userId, { migrate = true, legacyRecords = [] } = {}) => {
     const stored = safeParse(storage.getItem(userDataKey(userId)), null);
     if (stored?.version === 1 && Array.isArray(stored.records) && Array.isArray(stored.cellarItems)) {
       return {
@@ -96,7 +95,7 @@ export function createVineaStorage(storage = globalThis.localStorage) {
         cellarItems: stored.cellarItems,
       };
     }
-    if (!migrate) return emptyData(userId);
+    if (!migrate || !legacyRecords.length) return emptyData(userId);
     const canonical = legacyRecordsToCanonical(legacyRecords, userId);
     const migrated = { version: 1, userId, ...canonical, updatedAt: new Date().toISOString() };
     storage.setItem(userDataKey(userId), JSON.stringify(migrated));

@@ -16,24 +16,15 @@ const TABS = [
   { id: "finished", label: "飲了" },
 ];
 
-const FALLBACK_META = [
-  { quantity: 2, price: 68000, purchaseDate: "2022/06/15", region: "フランス / ボルドー / マルゴー", tags: ["自宅セラー", "近日中に飲む"], ready: true },
-  { quantity: 3, price: 12800, purchaseDate: "2023/03/10", region: "フランス / ブルゴーニュ", tags: ["自宅セラー", "飲み頃"], ready: true },
-  { quantity: 1, price: 35000, purchaseDate: "2021/11/22", region: "アメリカ / カリフォルニア", tags: ["ワインセラーA", "長期熟成向き"], wishlist: true },
-];
-
 function normalizeItem(item, index) {
-  const fallback = FALLBACK_META[index % FALLBACK_META.length];
   const status = item.status === "consumed" ? "finished" : (item.status || "owned");
   return {
-    ...fallback,
     ...item,
     id: item.id ?? `cellar-${index}`,
     image: item.image || item.photo || IMAGES[index % IMAGES.length],
-    rating: item.rating || [4.8, 4.6, 4.7][index % 3],
-    reviews: item.reviews || [256, 89, 47][index % 3],
     type: item.type || "赤",
-    status: item.status || "owned",
+    status,
+    quantity: item.quantity ?? 1,
   };
 }
 
@@ -57,7 +48,9 @@ function Cellar({
     ];
 
     return combinedItems.map(normalizeItem);
-  }, [cellarItems, records]); const stats = useMemo(() => {
+  }, [cellarItems, records]);
+
+  const stats = useMemo(() => {
     const ownedItems = items.filter((item) => item.status === "owned" || item.status === "ready");
     const readyItems = items.filter((item) => item.status === "ready" || (item.status === "owned" && item.ready));
     return {

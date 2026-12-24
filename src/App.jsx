@@ -15,7 +15,7 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import React, { useEffect, useState, useMemo } from "react";
-import { INITIAL_RECORDS } from "./data/constants";
+import { selectProfileWines, TYPE_TO_LEGACY } from "./data/profileWines.js";
 import Onboarding from "./components/Onboarding";
 import Home from "./components/Home";
 import Discover from "./components/Discover";
@@ -45,53 +45,6 @@ const tabs = [
   { id: "community", label: "集う", icon: "users" },
   { id: "profile", label: "私", icon: "profile" },
 ];
-
-const TYPE_TO_LEGACY = { red: "赤", white: "白", rose: "ロゼ", orange: "オレンジ", sparkling: "泡" };
-const TYPE_TO_COLOR = { red: "#4A1220", white: "#D8C46A", rose: "#D98A94", orange: "#C97B3D", sparkling: "#E8DDA8" };
-
-const canonicalRecordToLegacy = (record) => {
-  const wine = record.wineSnapshot || {};
-  const drankAt = record.drankAt ? new Date(record.drankAt) : null;
-  const date = drankAt && !Number.isNaN(drankAt.getTime())
-    ? `${drankAt.getMonth() + 1}月${drankAt.getDate()}日`
-    : "今日";
-  return {
-    id: record.id,
-    name: wine.name || "名称未設定のワイン",
-    color: TYPE_TO_COLOR[wine.type] || "#4A1220",
-    type: TYPE_TO_LEGACY[wine.type] || wine.type || "赤",
-    aroma: record.aromas || wine.aromas || [],
-    flavors: record.tastes || wine.styles || [],
-    pairing: (record.pairings || wine.pairings || []).join("・") || "—",
-    pairings: record.pairings || wine.pairings || [],
-    location: record.location || "",
-    note: record.note || "—",
-    finish: record.finish || 5,
-    rating: record.rating ?? wine.rating,
-    visibility: record.visibility || "public",
-    photo: record.photoUrl || wine.image || "",
-    date,
-  };
-};
-
-const canonicalCellarToView = (item) => {
-  const wine = item.wineSnapshot || {};
-  return {
-    ...item,
-    name: wine.name || "名称未設定のワイン",
-    image: wine.image || "",
-    rating: wine.rating,
-    reviews: wine.ratingCount,
-    region: [wine.country, wine.region].filter(Boolean).join(" / ") || "産地未設定",
-    type: TYPE_TO_LEGACY[wine.type] || wine.type || "赤",
-    price: item.purchasePrice,
-    purchaseDate: item.purchasedAt || "—",
-    ready: item.status === "ready" || Boolean(item.drinkFrom),
-    wishlist: item.status === "wishlist",
-    status: item.status === "consumed" ? "finished" : item.status,
-    tags: item.status === "ready" ? ["自宅セラー", "飲み頃"] : item.status === "wishlist" ? ["飲みたいリスト"] : ["自宅セラー"],
-  };
-};
 
 export default function VineaApp() {
   const [user, setUser] = useState(null);
@@ -176,39 +129,10 @@ export default function VineaApp() {
     return unsubscribe;
   }, [user?.id]);
 
-  const records = useMemo(() => {
-    if (firestorePosts.length > 0) {
-      return firestorePosts.map((post) => ({
-        id: post.id,
-        name: post.name || "名称未設定のワイン",
-        color: post.color || "#4A1220",
-        type: post.type || "赤",
-
-        status: post.status || "finished",
-
-        aroma: post.aromas || post.aroma || [],
-        flavors: post.tastes || post.flavors || [],
-        pairings: post.pairings || [],
-        location: post.location || "",
-        note: post.note || "",
-        finish: Number(post.finish) || 0,
-        rating: Number(post.rating) || 0,
-        visibility: post.visibility || "public",
-        photo: post.photoUrl || post.image || post.photo || "",
-        image: post.photoUrl || post.image || post.photo || "",
-        date: post.createdAt?.toDate
-          ? post.createdAt.toDate().toLocaleDateString("ja-JP")
-          : "今日",
-      }));
-    }
-
-    if (vineaData.records.length > 0) {
-      return vineaData.records.map(canonicalRecordToLegacy);
-    }
-
-    return INITIAL_RECORDS;
-  }, [firestorePosts, vineaData.records]);
-  const cellarItems = useMemo(() => vineaData.cellarItems.map(canonicalCellarToView), [vineaData.cellarItems]);
+  const { records, cellarItems } = useMemo(
+    () => selectProfileWines(user?.id, firestorePosts, vineaData.data),
+    [user?.id, firestorePosts, vineaData.data],
+  );
   const postScanDraft = useMemo(() => vineaData.scanDraft ? {
     ...vineaData.scanDraft,
     name: vineaData.scanDraft.wine?.name || "",
@@ -461,14 +385,7 @@ export default function VineaApp() {
                   createdAt: serverTimestamp(),
                 });
 
-                const localResult = vineaData.savePost({
-                  ...record,
-                  status: "finished",
-                });
-
-                if (!localResult) {
-                  console.warn("セラー状態の更新に失敗しました");
-                }
+                vineaData.clearScanDraft();
                 setDrinkDraft(null);
                 setTab("profile");
               }}
