@@ -15,8 +15,8 @@ export function CellarWineRow({
         <p className="mt-1 line-clamp-2 font-ui text-[9px] leading-[1.5] text-ink-muted">{item.region}</p>
         <div className="mt-2 flex items-center gap-1.5 font-ui text-[10px]">
           <span className="text-champagne">★</span>
-          <strong className="font-medium text-ink">{Number(item.rating || 4.7).toFixed(1)}</strong>
-          <span className="text-ink-muted">({item.reviews || 89})</span>
+          <strong className="font-medium text-ink">{item.rating ? Number(item.rating).toFixed(1) : "—"}</strong>
+          {item.reviews > 0 && <span className="text-ink-muted">({item.reviews})</span>}
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           {(item.tags || []).slice(0, 2).map((tag) => <span key={tag} className="rounded-[5px] border border-line bg-surface px-1.5 py-1 font-ui text-[8px] leading-none text-ink-muted">{tag}</span>)}
@@ -27,9 +27,9 @@ export function CellarWineRow({
         <p className="mt-1">本数</p>
         <p className="font-display text-[17px] text-ink">{item.quantity}<span className="ml-0.5 text-[10px]">本</span></p>
         <p className="mt-2">購入価格</p>
-        <p className="mt-0.5 text-[10px] text-ink">¥{Number(item.price || 0).toLocaleString("ja-JP")}</p>
+        <p className="mt-0.5 text-[10px] text-ink">{item.price == null ? "—" : `¥${Number(item.price).toLocaleString("ja-JP")}`}</p>
         <p className="mt-2">購入日</p>
-        <p className="mt-0.5 whitespace-nowrap text-[9px] text-ink">{item.purchaseDate}</p>
+        <p className="mt-0.5 whitespace-nowrap text-[9px] text-ink">{item.purchaseDate || "—"}</p>
         {menuOpen && (
           <div
             role="menu"
