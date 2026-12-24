@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "vinea-app3.vercel.app" }],
+      "destination": "https://vinea-app3-wxwm.vercel.app/",
+      "permanent": false
+    }
+  ]
+}
